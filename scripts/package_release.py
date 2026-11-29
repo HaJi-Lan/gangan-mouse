@@ -1,5 +1,6 @@
 """Build the portable Windows base ZIP from a clean commit and local runtimes."""
 import argparse
+from fnmatch import fnmatchcase
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +10,16 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = 'https://github.com/HaJi-Lan/gangan-mouse.git'
+TOOLKIT_EXCLUDES = (
+    'Git', 'fluentui.dll', 'FramelessHelperCore.dll', 'FramelessHelperQuick.dll',
+    # Only the removed AutoCheckinBigGod task needs these packages.
+    'Lib/site-packages/frida', 'Lib/site-packages/frida-*.dist-info',
+    'Lib/site-packages/frida_tools', 'Lib/site-packages/frida_tools-*.dist-info',
+    'Lib/site-packages/oas_checkin_biggod', 'Lib/site-packages/oas_checkin_biggod-*.dist-info',
+    'Lib/site-packages/prompt_toolkit', 'Lib/site-packages/prompt_toolkit-*.dist-info',
+    'Lib/site-packages/wcwidth', 'Lib/site-packages/wcwidth-*.dist-info',
+    'Scripts/frida.exe', 'Scripts/frida-*.exe',
+)
 
 
 def git(*args, cwd=ROOT):
@@ -17,8 +28,10 @@ def git(*args, cwd=ROOT):
 
 def copy_tree(source, destination, excluded=()):
     def ignore(directory, names):
-        return [name for name in names if name in excluded or name in ('__pycache__', '.pytest_cache')
-                or name.endswith(('.pyc', '.pyo'))]
+        relative = Path(directory).relative_to(source)
+        return [name for name in names if name in ('__pycache__', '.pytest_cache')
+                or name.endswith(('.pyc', '.pyo'))
+                or any(fnmatchcase((relative / name).as_posix(), pattern) for pattern in excluded)]
     shutil.copytree(source, destination, ignore=ignore)
 
 
@@ -34,8 +47,7 @@ def stage(destination):
     git('config', 'core.autocrlf', 'true', cwd=destination)
     # A fresh clone has no credentials, developer identity, old OAS history, or local agent files.
     shutil.copy2(ROOT / 'GanganMouse.exe', destination / 'GanganMouse.exe')
-    copy_tree(ROOT / 'runtime/upstream/toolkit', destination / 'toolkit',
-              ('Git', 'fluentui.dll', 'FramelessHelperCore.dll', 'FramelessHelperQuick.dll'))
+    copy_tree(ROOT / 'runtime/upstream/toolkit', destination / 'toolkit', TOOLKIT_EXCLUDES)
     git_runtime = Path(shutil.which('git')).resolve().parents[1]
     if not (git_runtime / 'LICENSE.txt').is_file():
         raise RuntimeError('A complete Git for Windows runtime with LICENSE.txt is required')

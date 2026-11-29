@@ -22,8 +22,10 @@ def task_selection():
     return selected, removed
 
 
-def install_runtime_policy():
+def install_runtime_policy(native=None):
     """Apply policy to reloads, callbacks and direct Script.run calls alike."""
+    from datetime import datetime
+    import os
     import module.config.config as config_module
     from module.config.utils import convert_to_underscore
     from module.logger import logger
@@ -31,9 +33,17 @@ def install_runtime_policy():
     allowed = {convert_to_underscore(task) for tasks in selected.values() for task in tasks}
     upstream_config = config_module.Config
     cycle_context = {'cycle': None, 'recovery': False}
+    use_rust = native is not None and os.environ.get('GANGAN_NATIVE_MODE', 'rust') == 'rust'
+    native_schedule = use_rust and 'schedule' in native.features
+    if use_rust and 'task_worker' in native.features:
+        from native_tasks import load_native_task
+    else:
+        load_native_task = None
 
     class Config(upstream_config):
         def update_scheduler(self):
+            if native_schedule and self._update_native_scheduler():
+                return
             super().update_scheduler()
             self.pending_task = [task for task in self.pending_task
                                  if convert_to_underscore(task.command) in allowed]
@@ -49,6 +59,41 @@ def install_runtime_policy():
             self.waiting_task = [task for task in self.waiting_task if task.command not in hidden]
             if cycle_context['recovery']:
                 self.pending_task.sort(key=lambda task: task.command != 'Restart')
+
+        def _update_native_scheduler(self):
+            now = datetime.now()
+            tasks = []
+            entries = []
+            rule = self.model.script.optimization.schedule_rule
+            for key, value in self.model.dict().items():
+                task = config_module.Function(key, value)
+                if not task.enable:
+                    continue
+                when = task.next_run
+                if isinstance(when, datetime):
+                    if when.utcoffset() is not None:
+                        return False
+                    when = when.isoformat(timespec='microseconds')
+                else:
+                    when = None
+                priority = task.priority if rule == 'Priority' and when is not None else 0
+                if not isinstance(priority, int) or not -(2**63) <= priority < 2**63:
+                    return False
+                tasks.append(task)
+                entries.append(dict(command=task.command, next_run=when, priority=int(priority)))
+            running = self.model.running_task or ''
+            reply, _ = native.request(
+                'schedule', rule=rule, now=now.isoformat(timespec='microseconds'),
+                running=running, filter=self.SCHEDULER_PRIORITY, allowed=sorted(allowed),
+                scrolls_enabled=self.model.exploration.scrolls.scrolls_enable,
+                scrolls_scheduled=self.model.memory_scrolls.scheduler.enable,
+                recovering=cycle_context['recovery'], tasks=entries)
+            self.scheduler_update_dt = now
+            self.pending_task = [tasks[index] for index in reply['pending']]
+            self.waiting_task = [tasks[index] for index in reply['waiting']]
+            if reply['running']:
+                logger.info(f'{running} is running')
+            return True
 
         def task_call(self, task=None, force_call=True):
             if task and convert_to_underscore(task) not in allowed:
@@ -67,14 +112,31 @@ def install_runtime_policy():
 
     def load_task(name, path):
         from pathlib import Path
-        module = original_load(name, path)
+        task = Path(path).parent.name
+        module = (load_native_task(task, native.executable, native.features, original_load, name, path)
+                  if load_native_task is not None else None)
+        if module is None:
+            module = original_load(name, path)
         cycle = cycle_context['cycle']
-        if Path(path).parent.name == 'Exploration' and not (cycle and cycle.active):
+        if task == 'Exploration' and not (cycle and cycle.active):
             upstream = module.ScriptTask
             class StandaloneExploration(upstream):
                 def activate_realm_raid(self, scrolls, con):
                     return
             module.ScriptTask = StandaloneExploration
+        elif task == 'HeroTest':
+            class DesktopHeroTest(module.ScriptTask):
+                # Historical profile values must not trigger removed desktop options.
+                def check_and_switch_soul(self):
+                    pass
+
+                def open_exp_buff(self):
+                    pass
+
+                def close_exp_buff(self):
+                    pass
+
+            module.ScriptTask = DesktopHeroTest
         return module
     script_module.load_module = load_task
 
@@ -112,7 +174,9 @@ def install_runtime_policy():
                             config = read_config()
                             config.task_delay('MemoryScrolls' if owner == 'memory_scrolls' else 'Exploration',
                                               start_time=datetime.now(), success=True)
-                        cycle = ScrollsCycle(read_config, logger.info, on_timeout=finish_timeout)
+                        executable = native.executable if use_rust and 'scrolls' in native.features else None
+                        cycle = ScrollsCycle(read_config, logger.info, on_timeout=finish_timeout,
+                                             native_executable=executable)
                         attach_cycle_loader(cycle)
                         self._desktop_scrolls_cycle = cycle
                         cycle_context['cycle'] = cycle

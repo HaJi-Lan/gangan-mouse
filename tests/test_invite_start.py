@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import cv2
+import numpy as np
 
 from tasks.Component.GeneralInvite.general_invite import GeneralInvite, RoomType
 from tasks.Component.GeneralInvite.config_invite import InviteConfig, InviteNumber
@@ -65,9 +66,10 @@ class InviteStartTests(unittest.TestCase):
         self.assertTrue(task.normal_three_ready(InviteNumber.ONE))
         self.assertFalse(task.normal_three_ready(InviteNumber.TWO))
 
-    def test_dialog_disappearing_during_recent_tab_switch_returns_to_room(self):
+    def test_dialog_disappearing_during_friend_tab_switch_returns_to_room(self):
         task = self.task()
-        task.device = NS(image=object())
+        task.device = NS(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+        task.click = Mock()
         task.invite_room_ready = Mock(side_effect=[False, True])
         visible = {str(task.I_INVITE_ENSURE): True}
         task.appear = Mock(side_effect=lambda rule, **kw: visible.get(str(rule), False))
@@ -81,6 +83,7 @@ class InviteStartTests(unittest.TestCase):
         with patch('tasks.Component.GeneralInvite.general_invite.sleep'):
             self.assertTrue(task.invite_friend('friend', FindMode.AUTO_FIND))
         self.assertEqual(task.invite_room_ready.call_count, 2)
+        task.click.assert_called_once_with(task.I_FLAG_1_OFF, interval=1)
 
     def test_actual_joined_room_starts_without_another_invitation(self):
         task = self.task()
@@ -131,8 +134,26 @@ class InviteStartTests(unittest.TestCase):
         self.assertEqual(task.room_type, RoomType.NORMAL_2)
         task.check_room_type.assert_called_once()
 
-    def test_each_friend_tab_uses_its_own_selected_and_click_rules(self):
-        for index in range(4):
+    def test_first_friend_tab_uses_the_selected_roi_color(self):
+        task = self.task()
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        task.device = NS(image=image)
+        task.invite_room_ready = Mock(return_value=False)
+        task.click = Mock()
+        x, y, width, height = task.I_FLAG_1_ON.roi_back
+
+        def show_selected_tab():
+            self.assertLessEqual(task.screenshot.call_count, 2)
+            if task.screenshot.call_count == 2:
+                image[y:y + height, x:x + width] = (227, 193, 153)
+
+        task.screenshot.side_effect = show_selected_tab
+        self.assertTrue(task.select_friend_tab(0))
+        task.click.assert_called_once_with(task.I_FLAG_1_OFF, interval=1)
+        task.appear.assert_not_called()
+
+    def test_other_friend_tabs_use_their_own_selected_and_click_rules(self):
+        for index in range(1, 4):
             with self.subTest(index=index):
                 task = self.task()
                 task.invite_room_ready = Mock(return_value=False)

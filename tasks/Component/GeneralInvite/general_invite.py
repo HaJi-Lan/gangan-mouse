@@ -378,9 +378,14 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
             self.screenshot()
             if self.invite_room_ready():
                 return False
-            if self.appear(selected):
-                return True
-            self.appear_then_click(unselected, interval=1)
+            if index == 0:
+                if selected.match_mean_color(self.device.image, (227, 193, 153), 10):
+                    return True
+                self.click(unselected, interval=1)
+            else:
+                if self.appear(selected):
+                    return True
+                self.appear_then_click(unselected, interval=1)
 
     def select_friend_with_retry(self, name: str) -> bool:
         selected = False

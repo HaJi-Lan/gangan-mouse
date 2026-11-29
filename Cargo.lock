@@ -744,7 +744,9 @@ version = "1.0.0"
 dependencies = [
  "eframe",
  "libloading",
+ "png",
  "rustfft",
+ "serde",
  "serde_json",
  "tract-onnx",
  "windows-sys 0.59.0",

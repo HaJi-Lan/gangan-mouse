@@ -39,18 +39,21 @@ def install_config_models():
 
 def task_schema(config, task):
     from module.config.utils import convert_to_underscore
-    if convert_to_underscore(task) == 'memory_scrolls':
+    task_key = convert_to_underscore(task)
+    if task_key == 'memory_scrolls':
         groups = {'scheduler': config.model.script_task('MemoryScrolls')['scheduler']}
         for name, (source_task, source_group) in COLLECTION_GROUPS.items():
             groups[name] = config.model.script_task(source_task)[source_group]
     else:
         groups = config.model.script_task(task)
-        if convert_to_underscore(task) == 'exploration':
+        if task_key == 'exploration':
             groups.pop('scrolls', None)
     if 'scrolls' in groups:
         groups['scrolls'] = [field for field in groups['scrolls'] if field['name'] != 'scrolls_cd']
     hidden_buff_fields = {'buff_gold_50_click', 'buff_gold_100_click',
                           'buff_exp_50_click', 'buff_exp_100_click'}
+    if task_key == 'hero_test':
+        hidden_buff_fields.update(('exp_50_buff_enable_help', 'exp_100_buff_enable_help'))
     # Project only the desktop fields; keep the full runtime model and saved values.
     for name in list(groups):
         groups[name] = [field for field in groups[name] if field['name'] not in hidden_buff_fields]
@@ -63,7 +66,7 @@ def task_schema(config, task):
             # The enable field drives the task-title toggle, not the scheduler form.
             groups[name] = [field for field in groups[name]
                             if field['name'] in ('enable', 'next_run', 'priority', 'float_time')]
-        elif source_group == 'general_battle_config':
+        elif source_group == 'general_battle_config' or (task_key == 'hero_test' and source_group == 'general_battle'):
             groups[name] = [field for field in groups[name]
                             if field['name'] in ('lock_team_enable', 'random_click_swipt_enable')]
         if not groups.get(name):
@@ -86,19 +89,6 @@ def set_task_arg(config, task, group, argument, value):
         if type(value) is not int or not 1 <= value <= 10080:
             raise ValueError('绘卷总运行时长必须为 1～10080 分钟的整数')
     return config.model.script_set_arg(task, group, argument, value)
-
-
-def ticket_count(result):
-    """Reject unrecognized OCR such as (0, 0, 0), never treat it as empty."""
-    if not isinstance(result, (tuple, list)) or len(result) != 3:
-        return None
-    current, rest, total = result
-    # OCR uses Python integer counters. Reject bools and fractional values.
-    if any(isinstance(value, bool) or not isinstance(value, int) for value in result):
-        return None
-    if total != 30 or current < 0 or rest < 0 or current + rest != total:
-        return None
-    return current
 
 
 def read_exploration_counter(task, rule, log):
@@ -128,13 +118,15 @@ def read_exploration_counter(task, rule, log):
 
 
 class ScrollsCycle:
-    def __init__(self, read_config, log, sleep=time.sleep, randint=random.randint, clock=time.monotonic, on_timeout=None):
+    def __init__(self, read_config, log, sleep=time.sleep, randint=random.randint, clock=time.monotonic,
+                 on_timeout=None, native_executable=None):
         self.read_config = read_config
         self.log = log
         self.sleep = sleep
         self.randint = randint
         self.clock = clock
         self.on_timeout = on_timeout
+        self.native_executable = native_executable
         self.started_at = None
         self.timed_out = False
         self.active = False
@@ -179,11 +171,10 @@ class ScrollsCycle:
         self.interrupted = False
         phase = self.resume_phase if self.resume_owner == owner else 'Exploration'
         try:
+            if self.native_executable is not None:
+                return self._run_native(owner, phase, run_leg)
             while self.enabled():
-                self.requested = None
-                self.depleted = False
-                self.log(f'绘卷循环：执行 {phase}')
-                if not run_leg(phase):
+                if not self._run_leg(phase, run_leg):
                     self.resume_owner, self.resume_phase = owner, phase
                     return False
                 if self.interrupted:
@@ -195,10 +186,7 @@ class ScrollsCycle:
                 if phase == 'RealmRaid' and self.depleted:
                     next_phase = 'Exploration'
                 if next_phase != phase:
-                    self.log(f'绘卷循环：{phase} → {next_phase}')
-                    delay = (self.randint(5, 25) if self.read_config().exploration.scrolls.scrolls_transition_delay_enable else 0)
-                    if delay:
-                        self.log(f'切换前等待 {delay} 秒')
+                    delay = self._transition_delay(phase, next_phase)
                     if not self.pause(delay):
                         break
                 else:
@@ -207,17 +195,64 @@ class ScrollsCycle:
                     if not self.pause(30 if phase == 'RealmRaid' else 1):
                         break
                 phase = next_phase
-            self.resume_owner = None
-            self.resume_phase = 'Exploration'
-            if self.timed_out:
-                self.log('绘卷总运行时长已到，结束探索＋突破；按调度器安排下次运行')
-                if self.on_timeout:
-                    self.on_timeout(owner)
-            self.started_at = None
+            self._finish(owner)
             return True
         finally:
             self.active = False
             self.owner = None
+
+    def _run_leg(self, phase, run_leg):
+        self.requested = None
+        self.depleted = False
+        self.log(f'绘卷循环：执行 {phase}')
+        return run_leg(phase)
+
+    def _transition_delay(self, phase, next_phase):
+        self.log(f'绘卷循环：{phase} → {next_phase}')
+        delay = self.randint(5, 25) if self.read_config().exploration.scrolls.scrolls_transition_delay_enable else 0
+        if delay:
+            self.log(f'切换前等待 {delay} 秒')
+        return delay
+
+    def _finish(self, owner):
+        self.resume_owner = None
+        self.resume_phase = 'Exploration'
+        if self.timed_out:
+            self.log('绘卷总运行时长已到，结束探索＋突破；按调度器安排下次运行')
+            if self.on_timeout:
+                self.on_timeout(owner)
+        self.started_at = None
+
+    def _run_native(self, owner, phase, run_leg):
+        from native_tasks import run_task_worker
+        success = True
+
+        def handle(action):
+            nonlocal success
+            if action['op'] == 'settings':
+                return phase
+            step = action['step']
+            op = step['op']
+            if op == 'enabled':
+                return self.enabled()
+            if op == 'run_leg':
+                ok = bool(self._run_leg(step['phase'], run_leg))
+                return dict(ok=ok, interrupted=self.interrupted, requested=self.requested, depleted=self.depleted)
+            if op == 'transition':
+                return self._transition_delay(step['from'], step['to'])
+            if op == 'pause':
+                return self.pause(step['seconds'])
+            if op == 'remember':
+                self.resume_owner, self.resume_phase = owner, step['phase']
+                success = step['success']
+            elif op == 'finish':
+                self._finish(owner)
+            else:
+                raise ValueError(f'Unknown MemoryScrolls operation: {op}')
+            return None
+
+        run_task_worker(self.native_executable, 'MemoryScrolls', handle)
+        return success
 
     def exploration_check(self, task, scrolls, con):
         from module.exception import TaskEnd
@@ -267,19 +302,11 @@ class ScrollsCycle:
         from module.exception import TaskEnd
         if not self.enabled():
             raise TaskEnd
-        task.wait_until_appear(task.I_BACK_RED)
-        task.screenshot()
-        count = ticket_count(task.O_NUMBER.ocr(task.device.image))
-        if count == 0 or count is None:
-            # Confirm empty after closing any reward overlay; an unreadable
-            # frame must never start exploration or trigger a blind attack.
-            task.reward_detect_click(True)
-            task.screenshot()
-            count = ticket_count(task.O_NUMBER.ocr(task.device.image))
+        count = task.read_ticket_count()
+        self.depleted = count == 0
         if count is None:
             self.log('突破券识别失败，暂缓挑战并保留突破阶段')
-            return False
-        self.depleted = count == 0
+            raise TaskEnd
         if self.depleted:
             self.log('突破券已用完，返回探索')
         return count > 0

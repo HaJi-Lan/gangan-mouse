@@ -60,6 +60,24 @@ class NativeBackendTests(unittest.TestCase):
             self.client.request('match', width=20, height=10, template_width=2, template_height=2)
         self.assertEqual(self.client.request('ping')[0]['protocol'], 1)
 
+    def test_profile_replacement_preserves_previous_data_on_invalid_write(self):
+        if 'config_file' not in self.client.features:
+            self.skipTest('requires the native profile file backend')
+        with tempfile.TemporaryDirectory(prefix='gangan profile ') as directory:
+            profile = dict(directory=directory, name='oas1')
+            self.assertEqual(self.client.request('config_read', **profile)[1], b'{}')
+            original = '{"中文": "初始值"}'.encode()
+            self.client.request('config_write', payload=original, **profile)
+            with self.assertRaises(RuntimeError):
+                self.client.request('config_write', payload=b'{', **profile)
+            self.assertEqual(self.client.request('config_read', **profile)[1], original)
+            replacement = '{"中文": "新值"}'.encode()
+            self.client.request('config_write', payload=replacement, **profile)
+            self.assertEqual((Path(directory) / 'oas1.json').read_bytes(), replacement)
+            self.assertEqual([path.name for path in Path(directory).iterdir()], ['oas1.json'])
+            with self.assertRaisesRegex(RuntimeError, 'invalid profile name'):
+                self.client.request('config_read', directory=directory, name='../oas1')
+
     def test_window_capture_matches_python_gdi(self):
         import win32gui
         from types import SimpleNamespace
@@ -94,9 +112,98 @@ class NativeBackendTests(unittest.TestCase):
             stub.write_text(f'import sys\nsys.stdout.buffer.write({png.tobytes()!r})\n', encoding='utf-8')
             _, data = self.client.request('adb', action='capture', **fields)
             np.testing.assert_array_equal(cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR), frame)
+            for source in (frame, cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA), frame[:, :, 0]):
+                _, png = cv2.imencode('.png', source)
+                expected = cv2.cvtColor(cv2.imdecode(png, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+                stub.write_text(f'import sys\nsys.stdout.buffer.write({png.tobytes()!r})\n', encoding='utf-8')
+                reply, data = self.client.request('adb', action='capture_rgb', **fields)
+                actual = np.frombuffer(data, np.uint8).reshape(reply['height'], reply['width'], 3)
+                np.testing.assert_array_equal(actual, expected)
+            stub.write_text('print("invalid screenshot")\n', encoding='utf-8')
+            with self.assertRaisesRegex(RuntimeError, 'invalid ADB PNG'):
+                self.client.request('adb', action='capture_rgb', **fields)
             stub.write_text('import sys\nsys.stderr.write("test ADB failure")\nsys.exit(7)\n', encoding='utf-8')
             with self.assertRaisesRegex(RuntimeError, 'test ADB failure'):
                 self.client.request('adb', action='tap', x=1, y=2, **fields)
+
+    def test_native_scheduler_matches_python_config_with_each_rule(self):
+        code = '''
+import os, sys
+from types import SimpleNamespace
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, os.getcwd())
+from native_backend import NativeClient
+from scrolls_cycle import install_config_models
+from task_policy import install_runtime_policy
+import module.config.config as config_module
+
+install_config_models()
+base = config_module.Config
+client = NativeClient(sys.argv[2])
+requests = []
+
+def request(command, **fields):
+    requests.append(command)
+    return client.request(command, **fields)
+
+def queues(config):
+    return [[(task.command, task.next_run) for task in queue]
+            for queue in (config.pending_task, config.waiting_task)]
+
+try:
+    install_runtime_policy()
+    python_config = config_module.Config
+    config_module.Config = base
+    install_runtime_policy(SimpleNamespace(features=client.features, request=request))
+    rust_config = config_module.Config
+    model = config_module.ConfigModel()
+    removed_activities = {'Quiz', 'KittyShop', 'DyeTrials', 'BudokaiTournament', 'FloatParade'}
+    from module.config.utils import convert_to_underscore
+    for task in ('exploration', 'realm_raid', 'memory_scrolls', 'orochi', 'restart', 'sougenbi', 'fallen_sun',
+                 *(convert_to_underscore(name) for name in removed_activities)):
+        scheduler = getattr(model, task).scheduler
+        scheduler.enable = True
+        scheduler.next_run = '2001-01-01 02:00:00'
+    model.sougenbi.scheduler.next_run = '2099-01-01 02:00:00'
+    model.fallen_sun.scheduler.next_run = '2099-01-01 01:00:00'
+    # Set a different priority so FIFO's Restart promotion is limited to its group.
+    model.restart.scheduler.priority = 10
+    configs = [object.__new__(kind) for kind in (python_config, rust_config)]
+    for config in configs:
+        config.model = model
+    for rule in ('Filter', 'FIFO', 'Priority'):
+        model.script.optimization.schedule_rule = rule
+        for scrolls_enabled, scrolls_scheduled in ((False, True), (True, False), (True, True)):
+            model.exploration.scrolls.scrolls_enable = scrolls_enabled
+            model.memory_scrolls.scheduler.enable = scrolls_scheduled
+            for running in ('', 'Orochi', 'RealmRaid'):
+                object.__setattr__(model, 'running_task', running)
+                for config in configs:
+                    config.update_scheduler()
+                expected, actual = map(queues, configs)
+                assert expected == actual, (rule, expected, actual)
+                assert not removed_activities.intersection(task for queue in actual for task, _ in queue)
+    assert requests == ['schedule'] * 27, requests
+finally:
+    client.close()
+'''
+        env = dict(os.environ, GANGAN_NATIVE_MODE='rust')
+        result = subprocess.run([sys.executable, '-c', code, str(ROOT / 'bridge'), os.environ['GANGAN_TEST_NATIVE']],
+            cwd=ROOT / 'runtime/upstream', env=env, capture_output=True, text=True, encoding='utf-8', timeout=45)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        reply, _ = self.client.request(
+            'schedule', rule='Priority', now='2026-11-29T12:00:00.000000',
+            running='Orochi', filter='', allowed=['restart', 'orochi', 'realm_raid'],
+            scrolls_enabled=False, scrolls_scheduled=False, recovering=True,
+            tasks=[
+                dict(command='RealmRaid', priority=1, next_run=None),
+                dict(command='Orochi', priority=1, next_run='2026-11-29T11:00:00.000000'),
+                dict(command='Restart', priority=10, next_run='2026-11-29T11:00:00.000000'),
+                dict(command='Orochi', priority=1, next_run='2026-11-29T12:00:00.000000'),
+            ])
+        self.assertEqual(reply['pending'], [2, 0, 1])
+        self.assertEqual(reply['waiting'], [3])
+        self.assertTrue(reply['running'])
 
     def test_python_adapter_uses_native_match_and_preserves_coordinates(self):
         code = '''

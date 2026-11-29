@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bridge'))
-from scrolls_cycle import ScrollsCycle, ticket_count
+from scrolls_cycle import ScrollsCycle
 
 
 class TaskEnd(Exception):
@@ -37,13 +37,6 @@ class ScrollsCycleTests(unittest.TestCase):
         self.cycle = ScrollsCycle(lambda: self.config, self.log, self.sleep, self.random)
         self.cycle.owner = 'exploration'
         self.cycle.active = True
-
-    def test_ocr_invalid_frames_are_not_empty_tickets(self):
-        for result in [(0, 0, 0), (2, 29, 30), (-1, 31, 30), (True, 29, 30), None, ('25', 5, 30)]:
-            with self.subTest(result=result):
-                self.assertIsNone(ticket_count(result))
-        self.assertEqual(ticket_count((0, 30, 30)), 0)
-        self.assertEqual(ticket_count((25, 5, 30)), 25)
 
     def exploration_task(self, count, entrance=False):
         import numpy as np
@@ -145,9 +138,6 @@ class ScrollsCycleTests(unittest.TestCase):
         rule.model.ocr_single_line.side_effect = [('24/30', .99)] * 4
         self.assertEqual(read_exploration_counter(task, rule, self.log), 24)
 
-    def test_wrong_counter_total_is_not_a_raid_ticket(self):
-        self.assertIsNone(ticket_count((3, 0, 3)))
-
     def test_initial_zero_read_is_verified_before_entering_exploration(self):
         task = self.exploration_task(30, entrance=True)
         task.O_REALM_RAID_NUMBER1.ocr.return_value = (0, 30, 30)
@@ -194,18 +184,16 @@ class ScrollsCycleTests(unittest.TestCase):
                     task = Mock(device=SimpleNamespace(image=image))
                     self.assertEqual(read_exploration_counter(task, rule, self.log), expected)
 
-    def test_raid_confirms_empty_and_does_not_return_on_unreadable_frame(self):
+    def test_raid_switches_to_exploration_only_on_confirmed_empty(self):
         with game_dependencies():
-            for frames, challenge, depleted in [([(1, 29, 30)], True, False),
-                                                ([(0, 30, 30), (0, 30, 30)], False, True),
-                                                ([(0, 0, 0), (0, 0, 0)], False, False),
-                                                ([(0, 30, 30), (2, 28, 30)], True, False)]:
-                with self.subTest(frames=frames):
-                    self.cycle.depleted = False
-                    task = Mock()
-                    task.O_NUMBER.ocr.side_effect = frames
+            for count, challenge, depleted in [(1, True, False), (0, False, True)]:
+                with self.subTest(count=count):
+                    task = Mock(read_ticket_count=Mock(return_value=count))
                     self.assertEqual(self.cycle.raid_check(task), challenge)
                     self.assertEqual(self.cycle.depleted, depleted)
+            with self.assertRaises(TaskEnd):
+                self.cycle.raid_check(Mock(read_ticket_count=Mock(return_value=None)))
+            self.assertFalse(self.cycle.depleted)
 
     def cycle_legs(self, delay=False, owner='exploration'):
         self.settings.scrolls_transition_delay_enable = delay
@@ -293,12 +281,7 @@ class ScrollsCycleTests(unittest.TestCase):
         module = SimpleNamespace(ScriptTask=UpstreamTask)
         self.cycle.adapt(module, 'RealmRaid')
         task = module.ScriptTask()
-        task.wait_until_appear = Mock()
-        task.screenshot = Mock()
-        task.I_BACK_RED = object()
-        task.device = SimpleNamespace(image=object())
-        task.O_NUMBER = Mock()
-        task.O_NUMBER.ocr.return_value = (1, 29, 30)
+        task.read_ticket_count = Mock(return_value=1)
         with game_dependencies():
             self.assertTrue(task.check_ticket(20))
         task.set_next_run('RealmRaid', success=True)

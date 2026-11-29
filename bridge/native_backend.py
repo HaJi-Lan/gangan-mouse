@@ -13,7 +13,8 @@ class NativeClient:
         self.lock = threading.Lock()
         self._spawn()
         atexit.register(self.close)
-        self.request('ping')
+        reply, _ = self.request('ping')
+        self.features = frozenset(reply.get('features', ()))
 
     def _spawn(self):
         self.process = subprocess.Popen([self.executable, '--native-worker'], stdin=subprocess.PIPE,
@@ -195,6 +196,10 @@ def install_native_backend():
     def screenshot_adb(device):
         if mode == 'compare' or getattr(device.config, 'DEVICE_OVER_HTTP', False):
             return original_adb(device)
+        if 'adb_capture_rgb' in client.features:
+            reply, data = client.request('adb', executable=str(device.adb_binary),
+                                         serial=str(device.serial), action='capture_rgb')
+            return np.frombuffer(data, np.uint8).reshape(reply['height'], reply['width'], 3).copy()
         _, data = client.request('adb', executable=str(device.adb_binary),
                                 serial=str(device.serial), action='capture')
         image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
@@ -234,3 +239,4 @@ def install_native_backend():
     from native_ocr import install_native_ocr
     install_native_ocr(client, mode)
     logger.info(f'Rust device/vision backend active: {mode}; template maps and local OCR normalization/inference/CTC/box filtering use Rust; SIFT remains Python')
+    return client

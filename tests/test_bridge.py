@@ -46,14 +46,16 @@ class Script:
         config = Config(self.config_name)
         from module.config.config_menu import ConfigMenu
         from module.config.utils import convert_to_underscore
-        removed = ['DailyTrifles', 'WeeklyTrifles', 'HeroTest', 'FindJade', 'FloatParade']
+        removed = ['DailyTrifles', 'WeeklyTrifles', 'FindJade', 'FloatParade',
+                   'Quiz', 'KittyShop', 'DyeTrials', 'BudokaiTournament']
         guild = [task for task in ConfigMenu().gui_menu_list['Guild'] if task != 'RealmRaid']
-        for key in [*(convert_to_underscore(task) for task in removed + guild), 'orochi']:
+        assert not config.model.hero_test.scheduler.enable
+        for key in [*(convert_to_underscore(task) for task in removed + guild), 'hero_test', 'orochi']:
             object.__setattr__(getattr(config.model, key).scheduler, 'enable', True)
         config.update_scheduler()
         scheduled = {task.command for task in config.pending_task + config.waiting_task}
         assert not set(removed) & scheduled
-        assert 'Orochi' in scheduled
+        assert {'HeroTest', 'Orochi'} <= scheduled
         assert set(guild) <= scheduled
         for task in removed:
             assert config.task_call(task, force_call=True) is False
@@ -132,7 +134,7 @@ class Script:
         result = self.request('hello')
         self.assertTrue(result['ok'])
         self.assertIn('oas1', result['data']['configs'])
-        self.assertIn('MetaDemon', result['data']['menu']['Activity Task'])
+        self.assertEqual(result['data']['menu']['Activity Task'], ['ActivityShikigami', 'MetaDemon', 'FrogBoss'])
         self.assertNotIn('Daily Task', result['data']['menu'])
         self.assertNotIn('Weekly Task', result['data']['menu'])
         self.assertEqual(set(result['data']['menu']['Guild']),
@@ -140,11 +142,12 @@ class Script:
                           'CollectiveMissions', 'Hunt', 'AbyssShadows', 'GuildBanquet',
                           'DemonRetreat', 'GuildActivityMonitor'})
         tasks = [task for category in result['data']['menu'].values() for task in category]
-        for task in ('HeroTest', 'FindJade', 'FloatParade'):
+        for task in ('FindJade', 'FloatParade'):
             self.assertNotIn(task, tasks)
         self.assertIn('Exploration', tasks)
         self.assertIn('MemoryScrolls', tasks)
         self.assertIn('RealmRaid', result['data']['menu']['Liver Emperor Exclusive'])
+        self.assertIn('HeroTest', result['data']['menu']['Liver Emperor Exclusive'])
         self.assertEqual(tasks.count('RealmRaid'), 1)
         self.assertNotEqual(result['data']['translations'].get('Script'), None)
         self.assertIn('desktop_enable_help', result['data']['translations'])
@@ -170,6 +173,11 @@ class Script:
                     if group in ('general_battle_config', 'cycle_exploration_battle', 'cycle_raid_battle'):
                         self.assertEqual([field['name'] for field in fields],
                                          ['lock_team_enable', 'random_click_swipt_enable'])
+                if task == 'HeroTest':
+                    self.assertEqual({field['name'] for field in result['data']['groups']['herotest']},
+                                     {'layer', 'skill_mode', 'limit_time', 'limit_count'})
+                    self.assertEqual([field['name'] for field in result['data']['groups']['general_battle']],
+                                     ['lock_team_enable', 'random_click_swipt_enable'])
 
     def test_total_scroll_duration_is_shared_and_exploration_limits_hidden(self):
         for task in ('Exploration', 'MemoryScrolls'):
@@ -223,7 +231,7 @@ class Script:
         # Read upstream category definitions without importing the live runtime.
         import ast
         tree = ast.parse((UPSTREAM / 'module/config/config_menu.py').read_text('utf-8'))
-        removed = ['HeroTest', 'FindJade', 'FloatParade']
+        removed = ['FindJade', 'FloatParade', 'Quiz', 'KittyShop', 'DyeTrials', 'BudokaiTournament']
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.List):
                 for target in node.targets:

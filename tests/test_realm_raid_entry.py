@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 from tasks.RealmRaid.script_task import ScriptTask
 from tasks.Component.GeneralBattle.general_battle import GeneralBattle
 from module.device.handle import Handle
-from module.exception import RequestHumanTakeover
+from module.exception import RequestHumanTakeover, TaskEnd
 
 
 class RaidEntryTests(unittest.TestCase):
@@ -343,6 +343,75 @@ class RaidRetreatTests(unittest.TestCase):
         with patch.object(GeneralBattle, 'run_general_battle_back', return_value=True) as original:
             self.assertTrue(task.run_general_battle_back(config))
         original.assert_called_once_with(config, exit_four=False)
+
+
+class RaidTicketTests(unittest.TestCase):
+    def setUp(self):
+        sleep = patch('tasks.RealmRaid.script_task.time.sleep')
+        sleep.start()
+        self.addCleanup(sleep.stop)
+
+    def task(self, samples):
+        task = object.__new__(ScriptTask)
+        task.device = NS(image=object(), click=Mock(), save_screenshot=Mock())
+        task.screenshot = Mock()
+        task.appear = Mock(side_effect=lambda rule: rule is task.I_BACK_RED)
+        task.click = Mock()
+        task.O_NUMBER = NS(ocr=Mock(side_effect=samples))
+        task.set_next_run = Mock()
+        return task
+
+    def test_reward_is_collected_even_when_it_hides_the_ticket_counter(self):
+        task = self.task([(0, 0, 0), (21, 9, 30)])
+        task.appear.side_effect = lambda rule: (
+            rule is task.I_SOUL_RAID if not task.click.called else rule is task.I_BACK_RED
+        )
+
+        self.assertTrue(task.check_ticket())
+        task.click.assert_called_once_with(task.I_SOUL_RAID, interval=1.5)
+        self.assertEqual(task.O_NUMBER.ocr.call_count, 2)
+        task.set_next_run.assert_not_called()
+
+    def test_unreadable_or_invalid_counts_retry_before_challenging(self):
+        task = self.task([(0, 0, 0), (24, -21, 3), (21, 9, 30)])
+
+        self.assertTrue(task.check_ticket())
+        task.device.click.assert_called_once_with(x=640, y=50)
+        self.assertEqual(task.screenshot.call_count, 3)
+        task.set_next_run.assert_not_called()
+
+    def test_zero_requires_two_consecutive_fresh_readings(self):
+        task = self.task([(0, 30, 30), (0, 0, 0), (0, 30, 30), (21, 9, 30)])
+        self.assertTrue(task.check_ticket())
+
+        task = self.task([(0, 30, 30), (0, 30, 30)])
+        self.assertFalse(task.check_ticket())
+        self.assertEqual(task.screenshot.call_count, 2)
+
+    def test_unreadable_tickets_schedule_retry_without_finishing_raid(self):
+        task = self.task([(0, 0, 0)] * 6)
+        task.config = NS(realm_raid=NS(
+            switch_soul_config=NS(enable=False, enable_switch_by_name=False),
+            general_battle_config=NS(lock_team_enable=False),
+            raid_config=NS(number_base=0),
+        ))
+        task.goto_page = Mock()
+        task.ensure_lock = Mock()
+        task.find_one = Mock()
+        task.ui_click = Mock()
+
+        with self.assertRaises(TaskEnd):
+            task.run()
+
+        task.goto_page.assert_called_once()
+        task.find_one.assert_not_called()
+        task.ui_click.assert_not_called()
+        task.device.save_screenshot.assert_called_once_with(genre='realm_raid_ticket_unreadable', interval=0)
+        task.set_next_run.assert_called_once()
+        schedule = task.set_next_run.call_args.kwargs
+        self.assertFalse(schedule['success'])
+        self.assertFalse(schedule['server'])
+        self.assertIn('target', schedule)
 
 
 if __name__ == '__main__':

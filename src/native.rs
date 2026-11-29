@@ -6,6 +6,9 @@ mod nemu;
 mod ctc;
 mod vision;
 mod preprocess;
+mod png;
+mod scheduler;
+mod config_file;
 
 #[cfg(windows)]
 fn protocol_output() -> Result<Box<dyn Write>,String> {
@@ -63,7 +66,9 @@ pub fn serve() -> Result<(), String> {
 
 fn execute(r: &Value, data: &[u8], ocr: &mut ocr::OcrEngine, nemu: &mut nemu::Nemu, matcher: &mut vision::Matcher) -> Result<(Value, Vec<u8>), String> {
     match r["command"].as_str().unwrap_or("") {
-        "ping" => Ok((json!({"ok":true,"protocol":1}), vec![])),
+        "ping" => Ok((json!({"ok":true,"protocol":1,"features":["schedule","adb_capture_rgb","task_worker","sougenbi","goryou_realm","moon_sea","orochi","dungeons","farming","exploration","realm_raid","scrolls","guild","activities","config_file"]}), vec![])),
+        "config_read" | "config_write" => config_file::execute(r, data),
+        "schedule" => Ok((scheduler::schedule(serde_json::from_value(r.clone()).map_err(|err| err.to_string())?), vec![])),
         "ctc_decode" => Ok((json!({"ok":true,"results":ctc::decode(r,data)?}),vec![])),
         "ocr_filter_boxes" => {
             let boxes=preprocess::filter_boxes(data,number(r,"width")?,number(r,"height")?)?;
@@ -143,14 +148,19 @@ fn execute(r: &Value, data: &[u8], ocr: &mut ocr::OcrEngine, nemu: &mut nemu::Ne
             let serial = r["serial"].as_str().filter(|s| !s.is_empty()).ok_or("missing adb serial")?;
             let mut command = std::process::Command::new(executable);
             crate::runtime::hide(&mut command).arg("-s").arg(serial);
-            match r["action"].as_str().unwrap_or("") {
-                "capture" => { command.args(["exec-out","screencap","-p"]); }
+            let action = r["action"].as_str().unwrap_or("");
+            match action {
+                "capture" | "capture_rgb" => { command.args(["exec-out","screencap","-p"]); }
                 "tap" => { command.args(["shell","input","tap"]).arg(number(r,"x")?.to_string()).arg(number(r,"y")?.to_string()); }
                 "swipe" => { command.args(["shell","input","swipe"]); for key in ["x","y","end_x","end_y","duration_ms"] { command.arg(number(r,key)?.to_string()); } }
                 _ => return Err("unsupported adb action".into()),
             }
             let result = adb_output(&mut command)?;
             if !result.status.success() { return Err(format!("ADB exited with {}: {}",result.status,String::from_utf8_lossy(&result.stderr))); }
+            if action == "capture_rgb" {
+                let (width, height, rgb) = png::decode_rgb(&result.stdout)?;
+                return Ok((json!({"ok":true,"width":width,"height":height}), rgb));
+            }
             Ok((json!({"ok":true}), result.stdout))
         }
         _ => Err("unsupported native command".into()),
@@ -170,7 +180,8 @@ fn desktop_press(hwnd:usize,x:usize,y:usize,seconds:f64)->Result<(),String> {
         if PostMessageW(hwnd,WM_LBUTTONDOWN,1,point)==0 {return Err(std::io::Error::last_os_error().to_string());}
         std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
         if PostMessageW(hwnd,WM_LBUTTONUP,0,point)==0 {return Err(std::io::Error::last_os_error().to_string());}
-        SendMessageW(hwnd,WM_CAPTURECHANGED,0,0);
+        // Queue the release notification behind the posted button-up message.
+        PostMessageW(hwnd,WM_CAPTURECHANGED,0,0);
         PostMessageW(hwnd,WM_MOUSEMOVE,0,point);
         Ok(())
     }

@@ -4,6 +4,7 @@
 import time
 import re
 from cached_property import cached_property
+from datetime import datetime, timedelta
 
 from tasks.base_task import BaseTask
 from tasks.Component.GeneralBattle.general_battle import GeneralBattle
@@ -114,6 +115,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
                 (self.I_FALSE, self.I_WIN, self.I_DE_WIN, self.I_REWARD, self.I_REWARD_GOLD)):
             logger.info('RealmRaid pending result detected; finish before navigation')
             self.finish_raid_result(won=not self.appear(self.I_FALSE))
+        self.reward_detect_click(False)
 
     def run_general_battle_back(self, config=None, exit_four=False) -> bool:
         if not exit_four:
@@ -163,17 +165,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
         return True
 
     def is_ticket(self) -> bool:
-        """
-        如果没有票了，那么就返回False
-        :return:
-        """
-        self.wait_until_appear(self.I_BACK_RED)
-        self.screenshot()
-        cu, res, total = self.O_NUMBER.ocr(self.device.image)
-        if cu == 0 and cu + res == total:
-            logger.warning(f'Execute round failed, no ticket')
-            return False
-        return True
+        return self.check_ticket()
 
     def medal_fire(self) -> bool:
         """
@@ -336,6 +328,8 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
             if lock_before:
                 con.general_battle_config.lock_team_enable = lock_before
             # 检查是否每三次领一个奖励
+            if not (self.appear(self.I_BACK_RED) or self.appear(self.I_SOUL_RAID)):
+                self.wait_until_appear(self.I_BACK_RED, skip_first_screenshot=True, wait_time=3)
             if self.reward_detect_click(False):
                 logger.info('Rewards of three wins')
                 continue
@@ -418,28 +412,51 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
             return True
         return False
 
-    def check_ticket(self, base: int=0) -> bool:
-        """
-        检查是不是有票， 检查这个票是否大于等于基准
-        :param base:
-        :return:
-        """
+    def read_ticket_count(self) -> int | None:
+        zero_seen = False
+        unreadable = 0
+        for attempt in range(6):
+            if attempt:
+                time.sleep(0.6)
+            self.screenshot()
+            if self.reward_detect_click(False) or not self.appear(self.I_BACK_RED):
+                zero_seen = False
+                continue
+
+            current, remaining, total = self.O_NUMBER.ocr(self.device.image)
+            if total == 30 and 0 <= current <= total and remaining == total - current:
+                if current > 0 or zero_seen:
+                    return current
+                zero_seen = True
+                continue
+
+            zero_seen = False
+            unreadable += 1
+            if unreadable == 2 and not self.appear(self.I_UI_CONFIRM):
+                # Same dismissal point used before selecting a raid target.
+                logger.info('票数区域无法识别，尝试关闭奖励遮罩')
+                self.device.click(x=640, y=50)
+        return None
+
+    def check_ticket(self, base: int = 0) -> bool:
         if base < 0 or base > 30:
             logger.warning(f'It is not a valid base {base}')
             base = 0
-        self.wait_until_appear(self.I_BACK_RED)
-        self.screenshot()
-        cu, res, total = self.O_NUMBER.ocr(self.device.image)
-
-        if total == 0:
-            self.reward_detect_click(True)
-            # 增加出现聊天框遮挡，处理奖励之后，重新识别票数
-            cu, res, total = self.O_NUMBER.ocr(self.device.image)
-        if cu == 0 and cu + res == total:
-            logger.warning(f'Execute raid failed, no ticket')
+        count = self.read_ticket_count()
+        if count is None:
+            logger.warning('个人突破券数量无法确认，5 分钟后重试')
+            self.set_next_run(task='RealmRaid', success=False, server=False,
+                              target=datetime.now() + timedelta(minutes=5))
+            try:
+                self.device.save_screenshot(genre='realm_raid_ticket_unreadable', interval=0)
+            except Exception as error:
+                logger.warning(f'RealmRaid ticket screenshot failed: {type(error).__name__}')
+            raise TaskEnd
+        if count == 0:
+            logger.info('个人突破券已用完')
             return False
-        elif cu + res == total and cu < base:
-            logger.warning(f'Execute raid failed, ticket is not enough')
+        if count < base:
+            logger.info(f'个人突破券 {count}/30 低于设置的门槛 {base}')
             return False
         return True
 
@@ -540,39 +557,14 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
             return True
         return False
 
-    def reward_detect_click(self, screenshot: bool=True) -> bool:
-        """
-        检测是否出现 每三次就有奖励的界面, 有就领取
-        :return:
-        """
+    def reward_detect_click(self, screenshot: bool = True) -> bool:
+        """Handle a visible three-win reward before reading tickets."""
         if screenshot:
             self.screenshot()
-        # 由于更改识别顺序，退出战斗之后，需要先等待回到个人突破界面，即识别到红色退出按钮，再进行奖励判断
-        self.wait_until_appear(self.I_BACK_RED)
-        text = self.O_TEXT.ocr(self.device.image)
-        # 识别突破卷区域，如果识别到了且其中含有文字，即有聊天框遮挡则进入循环，等待三胜奖励出现并点击，循环退出条件为识别到票（即*/*的形式）
-        if text != "":
-            if re.search(r'[\u4e00-\u9fff]', text):
-                while 1:
-                    self.screenshot()
-                    result = self.O_TEXT.ocr(self.device.image)
-                    if not re.search(r'[\u4e00-\u9fff]', result) and re.search(r'(\d+)/(\d+)', result):
-                        return True
-                    if self.appear_then_click(self.I_SOUL_RAID, interval=1.5):
-                        continue
-
-        # if self.appear(self.I_SOUL_RAID):
-        #     self.screenshot()
-        #     # 稳定一次的截图时间
-        #     # 再次判断是否出现的
-        #     if not self.appear(self.I_SOUL_RAID):
-        #         return False
-        #     while 1:
-        #         self.screenshot()
-        #         if not self.appear(self.I_SOUL_RAID, threshold=0.7):
-        #             return True
-        #         if self.appear_then_click(self.I_SOUL_RAID, interval=1.5):
-        #             continue
+        if not self.appear(self.I_SOUL_RAID) or self.appear(self.I_UI_CONFIRM):
+            return False
+        self.click(self.I_SOUL_RAID, interval=1.5)
+        return True
 
     def check_refresh(self, screenshot: bool=True) -> bool:
         """

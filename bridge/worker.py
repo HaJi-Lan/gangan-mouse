@@ -25,8 +25,11 @@ def run_task(root, name, emit):
     set_file_logger(name=name)
     set_func_logger(lambda text: emit(dict(event='log', config=name, text=str(text))))
     from native_backend import install_native_backend
-    install_native_backend()
-    Script = install_runtime_policy()
+    native = install_native_backend()
+    if native is not None:
+        from native_config import install_native_config
+        install_native_config(native)
+    Script = install_runtime_policy(native)
     script = Script(config_name=name)
     class StateQueue:
         def put(self, value):
@@ -41,6 +44,8 @@ class Runtime:
         os.chdir(self.root)
         sys.path.insert(0, self.root)
         install_config_models()
+        from native_config import install_native_config
+        self.native_config = install_native_config()
         from module.config.config import Config
         os.chdir(self.root)
         self.Config = Config
@@ -217,6 +222,9 @@ class Runtime:
     def close(self):
         for name in list(self.processes):
             self.stop(name)
+        if self.native_config is not None:
+            self.native_config.close()
+            self.native_config = None
         # Never import OCR just to close an idle adapter: loading its native
         # inference libraries is expensive and may block process shutdown.
         ocr = sys.modules.get('module.ocr.rpc')

@@ -42,7 +42,7 @@ impl TaskCatalog {
 }
 
 // Keep configuration names compatible with upstream convert_to_underscore.
-fn config_key(task: &str) -> String {
+pub(crate) fn config_key(task: &str) -> String {
     if task.contains('_') { return task.to_owned(); }
     let chars: Vec<char> = task.chars().filter(|c| *c != ' ').collect();
     let mut key = String::new();
@@ -65,22 +65,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn current_scope_includes_guild_and_scroll_tasks_only_once() {
+    fn current_scope_includes_restored_and_scroll_tasks_only_once() {
         let catalog = TaskCatalog::bundled();
-        assert_eq!(catalog.keys.len(), 33);
-        for task in ["Hunt", "RyouToppa", "GuildActivityMonitor", "MemoryScrolls", "RealmRaid"] {
+        assert_eq!(catalog.keys.len(), 30);
+        for task in ["Hunt", "RyouToppa", "GuildActivityMonitor", "HeroTest", "MemoryScrolls", "RealmRaid"] {
             assert!(catalog.allows(task));
             assert!(catalog.allows(&config_key(task)));
         }
         let menu: Value = serde_json::from_str(SOURCE).unwrap();
+        assert!(menu["Liver Emperor Exclusive"].as_array().unwrap().contains(&json!("HeroTest")));
         assert!(menu["Liver Emperor Exclusive"].as_array().unwrap().contains(&json!("RealmRaid")));
         assert!(!menu["Guild"].as_array().unwrap().contains(&json!("RealmRaid")));
+        assert_eq!(menu["Activity Task"], json!(["ActivityShikigami", "MetaDemon", "FrogBoss"]));
     }
 
     #[test]
     fn removed_and_new_upstream_tasks_are_not_admitted() {
         let catalog = TaskCatalog::bundled();
-        for task in ["DailyTrifles", "WeeklyTrifles", "HeroTest", "FindJade", "FloatParade", "FutureUpstreamTask"] {
+        for task in ["DailyTrifles", "WeeklyTrifles", "FindJade", "FloatParade", "Quiz", "KittyShop",
+                "DyeTrials", "BudokaiTournament", "FutureUpstreamTask"] {
             assert!(!catalog.allows(task));
             let rejected = catalog.rejection(&json!({"command":"set", "task":task, "id":17})).unwrap();
             assert_eq!(rejected["id"], 17);

@@ -7,6 +7,7 @@ mod execution;
 mod ui;
 mod runtime;
 mod task_catalog;
+mod task_worker;
 mod native;
 mod update;
 
@@ -216,6 +217,10 @@ fn check(layout: Layout) -> Result<(), String> {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(position) = std::env::args().position(|arg| arg == "--task-worker") {
+        let command = std::env::args().nth(position + 1).ok_or("missing task name")?;
+        return task_worker::run(&command);
+    }
     if std::env::args().any(|arg| arg == "--native-worker") {
         return native::serve().map_err(|e| std::io::Error::other(e).into());
     }
@@ -249,7 +254,7 @@ fn main() {
     if let Err(error) = run() {
         eprintln!("{error}");
         #[cfg(windows)]
-        if !std::env::args().any(|arg| arg == "--check" || arg == "--update" || arg == "--task-catalog" || arg == "--native-worker") {
+        if !std::env::args().any(|arg| matches!(arg.as_str(), "--check" | "--update" | "--task-catalog" | "--native-worker" | "--task-worker")) {
             let message: Vec<u16> = format!("肝肝鼠启动失败：{error}\0").encode_utf16().collect();
             let title: Vec<u16> = "肝肝鼠\0".encode_utf16().collect();
             unsafe {
