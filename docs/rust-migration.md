@@ -1,181 +1,42 @@
-# Rust 迁移进度
+# 桌面架构与开发
 
-## 第一阶段：任务范围与准入（2026-11-17）
+## 运行路径
 
-迁移范围固定为当前保留的任务，清单位于 `assets/task-catalog.json`。
-阴阳寮任务已恢复，个人突破和英杰试炼归入肝帝专属。
-限时活动保留当期爬塔、超鬼王和对弈竞猜。
-清单共 30 个入口（包括脚本设置、重启和全局游戏设置）。
+桌面程序启动 Python 兼容执行器，通过 JSON 行协议读取任务设置、控制任务和接收日志。自动化运行时还会调用同一个 EXE 的 Rust 工作进程。
 
-`src/task_catalog.rs` 是 Rust 任务引擎的第一部分：加载编译进程序的任务清单，
-转换兼容上游的配置键，并在参数查询、保存前检查任务准入。
-`src/runtime.rs` 将 Rust 清单传给 Python 兼容执行器及其子任务。
-Python 的菜单、调度过滤、回调和直接执行统一遵循该清单；不再维护另一份分类删除规则。
-直接使用 Python 调试源码时读取同一份 JSON 清单。
-
-本阶段已接入实际桌面运行路径，不是独立演示程序。
-调度排序及具体任务流程仍由 Python 执行。
-设备和识别的后续迁移情况见第二阶段，尚不能移除 Python 运行环境。
-
-## 第二阶段：设备与识别主路径（2026-11-17）
-
-`src/native.rs` 增加常驻 Rust 设备/识别执行器，通过同一个 EXE 的
-`--native-worker` 入口运行，不引入额外 EXE 或 DLL 发布文件。
-`bridge/native_backend.py` 把以下能力接入原 Python 任务的实际调用路径：
-
-- Windows 窗口及桌面客户区 BitBlt 截图，原始输出为 RGB；
-  桌面窗口恢复、摆放和尺寸适配继续复用原实现。
-- 桌面消息按下、保持、抬起及捕获释放在 Rust 执行；Python 保持原来的
-  悬停移动路径、坐标转换和随机按压时长。比较模式仅发送一次原 Python 点击。
-- MuMu SDK 截图在 Rust 加载原模拟器 SDK、绑定对应实例并获取原始 RGBA 数据；
-  Python 保留模拟器发现、原连接生命周期、图像翻转和通道适配。
-  SDK 超时后结束阻塞的原生进程，读取操作由原有重试流程重新建立连接；
-  输入结果不确定时停止，避免通过另一后端重复点击。
-- ADB PNG 截图获取、点击、长按和滑动命令发送；PNG 解码仍由 Python/OpenCV 完成。
-  显式指定设备序列号，原点击坐标、滑动轨迹生成及已有调用层的重试保持可用。
-  HTTP 设备控制仍沿用原 Python 实现。
-- 灰度/RGB 普通及二值遮罩模板匹配，使用逐通道去均值归一化相关系数，
-  对齐 OpenCV `TM_CCOEFF_NORMED`，维持原阈值及 ROI 点击坐标。
-  小范围直接计算，大范围使用 Rust FFT，返回完整评分图供原有规则消费。
-- 本地 OCR 的文字检测及识别 ONNX 图通过 `tract-onnx` 在 Rust 推理，
-  复用现有 PPOCR 模型和字典。CTC 解码、归一化/补零和最终检测框筛选已迁入 Rust；
-  Python 保留缩放、轮廓/扩张及透视裁剪，
-  保持原识别阈值与字符白名单。无需新的推理 DLL。
-  每个原生进程最多缓存 4 种模型/输入尺寸的执行计划。
-  本地 OCR 不再启动重复的 Python 推理服务；显式配置的远程 OCR 地址仍走原实现。
-
-原 Python 源文件保持原样。默认使用上述 Rust 路径；开发时可以通过环境变量
-`GANGAN_NATIVE_MODE=python` 使用 Python 对照版，`compare` 对照模板、OCR及截图、
-以 Python 结果为准。比较模式不重复发送点击。
-
-**尚未迁移**：scrcpy/minitouch、HTTP 设备控制、SIFT、模板缩放与候选筛选/NMS、
-OCR 缩放、检测轮廓/扩张及透视裁剪、设备发现与窗口管理、调度排序及具体任务流程。
-本阶段建立了可用于现有任务的 Rust 设备/识别执行路径，尚未宣称所有后端均完成迁移。
-原始素材、模型和任务源码保留用于逐项对照，继续完善设备层后再逐个迁移具体任务。
-
-验证：43 项 Rust 测试、128 项 Python 检查通过，其中包含 25 项原生集成测试。
-覆盖随机及现有游戏画面、ROI 坐标、Python 适配调用、窗口截图、桌面消息顺序、
-ADB 参数/PNG 传输、MuMu 实例绑定与超时重连、SDK 日志隔离。
-OCR 验证覆盖 8/10/30 张券、批量文字识别、字符白名单、检测框与置信度，
-并与原 ONNX Runtime 的输出张量对照。
-测试使用隐藏的专用窗口和模拟 ADB/MuMu SDK，没有对用户的游戏发送测试点击。
-实机对照时原 Python 连接 MuMu 实例 1 返回 RPC 1722，因此未完成真实设备长时间验收。
-
-新增开发依赖经用户确认，Rust 依赖许可保存在 `licenses/Rust-dependencies.txt`。
-本地源码构建需要 MinGW GCC 编译推理库的汇编内核，开发编译器放在
-`.build-tools/w64devkit`，构建脚本也识别常见 MSYS2 编译器路径；用户运行预编译软件不需要它。
-
-### 本轮续迁移：模板评分与 CTC 解码
-
-`src/native/vision.rs` 提供完整模板评分矩阵。Python 兼容层只在 RuleImage 模块替换
-对应的数值计算接口，普通、遮罩、多尺度、多目标和 NMS 前的评分统一进入 Rust；
-缩放、阈值、ROI 更新及候选筛选继续执行原 Python 代码，原 OpenCV 模块不做全局替换。
-浮点图像、浮点/多通道遮罩及其他匹配方法继续使用原接口。
-
-FFT 使用平滑尺寸和两个实数序列打包，避免大图无谓扩展到更大的二次幂网格。
-本机 1280×720 真实测试截图与 30×20 模板的完整评分图耗时约 110ms，
-原 OpenCV 约 50ms；相同最高分和坐标已验证。这是一个固定样例，不代表所有规则耗时。
-少量低对比背景与 OpenCV 存在约 0.002 的浮点差异，已用双精度直接公式复核 Rust 结果；
-该样例高于 0.5 的候选评分误差小于 0.0001。
-
-`src/native/ctc.rs` 执行 blank 移除、相邻重复折叠、字符白名单和置信度平均，
-兼容空结果、批量结果和并列最大值。字典和白名单构造复用原定义。
-Python 保留标签训练接口及非有限输入的原处理；实际 OCR 解码走 Rust。
-测试覆盖重复数字被 blank 分隔、中文、空批次、空时间轴及实际券数识别。
-
-为数值计算启用应用包的编译优化，依赖包仍使用原有体积优化；新 EXE 约 25MiB。
-
-### 续迁移：OCR 输入与检测框筛选、匹配优化
-
-`src/native/preprocess.rs` 实现识别输入的归一化、CHW 通道排列及右侧补零，
-检测输入则使用现有均值/标准差归一化。0–255 全部像素值的输出已与 NumPy 逐项对照。
-检测框的左右/上下排序、边界裁剪、整数截断及尺寸不超过 3 像素的框过滤也进入 Rust。
-轮廓检测、扩张及透视裁剪仍由原实现负责。
-
-`bridge/native_preprocess.py` 将这些能力接入实际 OCR 流程，继续复用原 OpenCV 缩放及其配置。
-识别批次保留 NumPy 原有的长宽比排序、每批 6 张及输入顺序恢复。
-缩放后的字节图像直接传给 Rust，在同一进程完成归一化、补零和 ONNX 推理；
-相比原先发送 float32 输入，图像输入数据量减少至少 75%，归一化张量不再往返传输。
-浮点图像及不适用的接口继续使用原 Python 处理路径。
-
-模板评分继续使用双精度计算。小范围普通匹配改为积分统计复用和分组点积，
-避免每个位置重复求和、平方和；遮罩保持原语义。FFT 每次变换复用行列临时空间，
-并减少频域镜像索引中的除法计算。
-
-同轮交替执行旧版/新版 EXE，64×44 搜索区与 60×40 RGB 模板的单次调用中位耗时
-约 0.339ms → 0.277ms，减少约 18%；1280×720 真实截图与 30×20 模板约
-112ms → 105ms，减少约 6%，仍慢于 OpenCV 的约 47ms。
-这些数字包含原生进程通信，仅代表本机固定样例；不代表所有任务整体加速比例。
-
-对照覆盖灰度/RGB 点积尾部、低对比模板与近乎纯色窗口、大图边缘坐标、
-检测框排列/裁剪/空结果，以及跨批次、混合长宽比的文字和置信度。
-原 Python 实现继续保留，本轮未新增依赖、修改 README 或改变具体任务流程。
-
-## 第三阶段：桌面任务调度与 ADB 截图解码（2026-11-29）
-
-桌面任务进程默认向 Rust 执行器提交已启用任务及其配置。Rust 划分就绪队列与等待队列，
-执行 Filter、FIFO 和 Priority 规则，并应用运行中任务提位、绘卷联动、保留任务准入和重启恢复规则。
-Python 将队列结果映射回原调度对象，具体任务、等待与重试及配置读写仍按现有流程运行。
-直接使用 Python、使用旧版 EXE 或显式选择 Python 对照模式时，继续沿用原调度路径。
-
-ADB PNG 解码也已进入 Rust。标准 ADB 截图直接返回 RGB 像素和尺寸。
-协议保留 PNG 输出命令，用于兼容旧版本和对照测试。HTTP 设备仍走现有截图接口。
-
-## 第四阶段：逐项迁移任务流程（2026-11-29）
-
-桌面默认为以下任务运行 Rust 流程。桌面的任务状态、排队、异常恢复和延迟写回
-沿用原执行器，Rust 通过进程间协议复用相同的页面导航、设备接口和识别规则。
-
-| 任务 | 已迁移的流程 |
+| 模块 | 职责 |
 | --- | --- |
-| 八岐大蛇（Orochi） | 单刷、队长、队员和野队，含待结算奖励、队长锁阵及邀约失败后的调度 |
-| 业原火（Sougenbi） | 加成、选关、验票、挑战次数和时长、退出与调度 |
-| 日轮之陨、永生之海、彼世逢魔、觉醒副本 | 单刷和组队流程，含重邀、锁阵、限次限时、邀约失败和各副本的退出路径 |
-| 六道之门（SixRealms） | 月之海的多轮循环、选岛和商店切换、首领分支、退出与调度 |
-| 御灵之境（GoryouRealm） | 多帧验票，确认零票或战后扣票，导航及验票异常按五分钟重试 |
-| 契灵之境（BondlingFairyland） | 契忆检查、任务身份分支、选球、补充与捕捉的外层循环 |
-| 探索（Exploration） | 单刷、队长和队员的场景循环，含选关、找怪、邀约和奖励分支 |
-| 百鬼夜行、英杰试炼 | 百鬼局数与时长、收尾退出，英杰选模式、检查挑战资格、挑战循环与调度 |
-| 个人突破（RealmRaid） | 门票、目标、退四分支、奖励及刷新决策 |
-| 绘卷（MemoryScrolls） | 探索和个人突破轮转、切换间隔、阶段重试与重启续跑 |
+| [`src/runtime.rs`](../src/runtime.rs)、[`bridge/worker.py`](../bridge/worker.py) | 启动兼容执行器，管理任务子进程及桌面请求 |
+| [`assets/task-catalog.json`](../assets/task-catalog.json)、[`bridge/task_policy.py`](../bridge/task_policy.py) | 定义桌面任务清单，限制直接执行、调度和任务间回调 |
+| [`src/task_worker.rs`](../src/task_worker.rs)、[`bridge/native_tasks.py`](../bridge/native_tasks.py) | Rust 执行任务主循环和分支，Python 适配器调用页面、战斗和设备组件 |
+| [`src/native.rs`](../src/native.rs)、[`bridge/native_backend.py`](../bridge/native_backend.py) | Rust 对任务队列排序，并处理 Windows、MuMu 和标准 ADB 截图相关操作、模板评分及本地 OCR 推理 |
+| [`bridge/native_config.py`](../bridge/native_config.py) | Python 校验配置并负责文件锁，Rust 读取和原子替换 JSON 配置 |
+| [`src/update.rs`](../src/update.rs)、[`scripts/install_prebuilt.py`](../scripts/install_prebuilt.py) | 下载并校验与源代码提交匹配的 Windows 程序，再应用更新 |
 
-任务工作进程通过 Python 适配器调用游戏页面和战斗操作。百鬼夜行的单局识别与投豆、
-契灵的探查和捕捉子流程、六道各岛内部流程仍由 Python 执行。绘卷继续使用现有配置、
-门票识别和安全检查。通过 `GANGAN_NATIVE_MODE=python` 可运行原 Python 流程作对照。
-回归测试使用模拟页面、保存的游戏截图和假设备，尚需游戏实机验收。
+Rust 任务入口覆盖御魂副本、肝帝专属、阴阳寮、当期爬塔、超鬼王、对弈竞猜和重启。Python 仍负责页面导航、通用战斗和邀请、登录、异常恢复、设备发现，以及百鬼夜行单局、契灵捕捉、月之海各岛等子流程。远程 OCR、SIFT 及 scrcpy、minitouch、HTTP 设备后端也由 Python 处理。
 
-## 第五阶段：阴阳寮、限时活动与重启（2026-11-29）
+默认使用 Rust 路径。调试时可设置 `GANGAN_NATIVE_MODE=python` 对照原 Python 流程。桌面版仍需要随包提供的 Python 运行时。
 
-桌面任务加载器将阴阳寮 10 项任务的主流程交由 Rust 执行，覆盖结界寄养和挂卡、集体任务、
-狩猎战、寮突破、狭间暗域、首领退治、宴会、活动监控及道馆。
+## 本地验证
 
-限时活动保留当期爬塔、超鬼王和对弈竞猜。Rust 负责爬塔模式切换和限时退出、超鬼王疲劳分支与
-阵容匹配、对弈结算与领奖恢复。重启的维护窗口、桌面端启动重试及体力领取调度也由 Rust 控制。
-战斗、竞猜记录和下注、登陆画面处理仍调用原来的组件。
+在 Windows 项目根目录运行下列命令。源码编译需要 `rust-toolchain.toml` 指定的 Rust 工具链和 MinGW GCC。便携基础包将运行时放在根目录 `toolkit`，开发工作区也可使用 `runtime/upstream/toolkit`。
 
-桌面设置与任务运行时的配置文件读取和原子替换已接入 Rust。配置仍采用原 JSON 结构、
-Pydantic 校验和跨进程文件锁。Python 对照模式沿用原读写路径。
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -LocalBuild
+.\GanganMouse.exe --check
+```
 
-仍需迁移配置校验与编辑架构、任务进程与异常恢复、页面导航、通用战斗与组队、登录与设备后端、
-诊断导出，以及百鬼夜行单局、契灵探查与捕捉、六道各岛等玩法子流程。
+```powershell
+$toolkit = if (Test-Path 'runtime/upstream/toolkit/python.exe') {
+    (Resolve-Path 'runtime/upstream/toolkit').Path
+} else {
+    (Resolve-Path 'toolkit').Path
+}
+$env:PATH = "$toolkit\Git\cmd;$env:PATH"
+$env:PYTHONUTF8 = '1'
+$env:GANGAN_TEST_NATIVE = (Resolve-Path '.\GanganMouse.exe').Path
+$env:GANGAN_NATIVE_EXE = $env:GANGAN_TEST_NATIVE
+& "$toolkit\python.exe" scripts/check_desktop.py
+```
 
-## 后续迁移顺序
-
-1. 设备、截图与识别接口，保持现有图片、识别规则和配置格式兼容。
-2. 逐个替换清单内的任务流程，每个任务独立验证后再切换执行器。
-3. 替换 Python 配置、任务生命周期及执行能力。验证程序安装、运行和更新均可脱离 Python 后移除兼容运行时。
-
-迁移期间保留 Python 实现用于行为对照。上游更新先比较变更，
-已移植部分更新对应 Rust 实现，未移植部分继续更新 Python 实现。
-上游新增任务不会自动进入清单，必须明确决定支持范围并适配。
-本阶段未同步上游或改变现有游戏操作逻辑。
-
-## 验证
-
-- Rust 测试覆盖任务范围、个人突破归属、移除及未知任务准入、配置键兼容。
-- 桌面协议测试覆盖所有保留任务的参数读取、阴阳寮配置保存与调度、绘卷联动。
-- `GanganMouse.exe --task-catalog` 输出当前二进制内的任务清单，无需启动 Python 或界面。
-- `GanganMouse.exe --check` 验证实际 Rust 主程序与 Python 兼容执行器的连接。
-- 新 EXE 构建后设置 `GANGAN_TEST_NATIVE` 为它的绝对路径，运行
-  `python -m unittest discover -s tests -p test_native_backend.py -v` 验证原生执行器；
-  使用 `test_native_ocr.py` 验证原生 OCR。
+桌面测试从根目录的 `tests` 自动发现用例，使用保存的截图、隔离配置和模拟设备进行验证。

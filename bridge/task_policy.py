@@ -6,7 +6,6 @@ def task_selection():
     import os
     from pathlib import Path
     from module.config.config_menu import ConfigMenu
-    from module.config.utils import convert_to_underscore
     menu = ConfigMenu().gui_menu_list
     available = {task for tasks in menu.values() for task in tasks}
     # The Rust host supplies its compiled catalog to the executor and child tasks.
@@ -15,11 +14,8 @@ def task_selection():
     if source is None:
         source = (Path(__file__).resolve().parents[1] / 'assets/task-catalog.json').read_text('utf-8')
     catalog = json.loads(source)
-    selected = {category: [task for task in tasks if task in available]
-                for category, tasks in catalog.items()}
-    allowed = {task for tasks in selected.values() for task in tasks}
-    removed = {convert_to_underscore(task) for task in available - allowed}
-    return selected, removed
+    return {category: [task for task in tasks if task in available]
+            for category, tasks in catalog.items()}
 
 
 def install_runtime_policy(native=None):
@@ -29,8 +25,9 @@ def install_runtime_policy(native=None):
     import module.config.config as config_module
     from module.config.utils import convert_to_underscore
     from module.logger import logger
-    selected, _ = task_selection()
+    selected = task_selection()
     allowed = {convert_to_underscore(task) for tasks in selected.values() for task in tasks}
+    allowed_for_scheduler = sorted(allowed)
     upstream_config = config_module.Config
     cycle_context = {'cycle': None, 'recovery': False}
     use_rust = native is not None and os.environ.get('GANGAN_NATIVE_MODE', 'rust') == 'rust'
@@ -84,7 +81,7 @@ def install_runtime_policy(native=None):
             running = self.model.running_task or ''
             reply, _ = native.request(
                 'schedule', rule=rule, now=now.isoformat(timespec='microseconds'),
-                running=running, filter=self.SCHEDULER_PRIORITY, allowed=sorted(allowed),
+                running=running, filter=self.SCHEDULER_PRIORITY, allowed=allowed_for_scheduler,
                 scrolls_enabled=self.model.exploration.scrolls.scrolls_enable,
                 scrolls_scheduled=self.model.memory_scrolls.scheduler.enable,
                 recovering=cycle_context['recovery'], tasks=entries)
@@ -96,11 +93,12 @@ def install_runtime_policy(native=None):
             return True
 
         def task_call(self, task=None, force_call=True):
-            if task and convert_to_underscore(task) not in allowed:
-                return False
-            if task and convert_to_underscore(task) == 'restart':
+            if task:
+                key = convert_to_underscore(task)
+                if key not in allowed:
+                    return False
                 cycle = cycle_context['cycle']
-                if cycle is not None and cycle.active:
+                if key == 'restart' and cycle is not None and cycle.active:
                     cycle.interrupted = True
                     cycle_context['recovery'] = True
             return super().task_call(task, force_call=force_call)
@@ -170,7 +168,6 @@ def install_runtime_policy(native=None):
                     cycle = getattr(self, '_desktop_scrolls_cycle', None)
                     if cycle is None:
                         def finish_timeout(owner):
-                            from datetime import datetime
                             config = read_config()
                             config.task_delay('MemoryScrolls' if owner == 'memory_scrolls' else 'Exploration',
                                               start_time=datetime.now(), success=True)
@@ -193,8 +190,7 @@ def install_runtime_policy(native=None):
                             # manual switch value edited while this leg ran.
                             self.__dict__.pop('config', None)
                     return cycle.run(key, run_leg)
-                if key == 'memory_scrolls':
-                    return True
+                return True
             result = super().run(command)
             if key == 'restart' and result:
                 cycle_context['recovery'] = False

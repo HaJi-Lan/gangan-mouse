@@ -1,4 +1,4 @@
-"""Private JSON-lines task adapter. Upstream source stays unmodified."""
+"""Connect the Rust desktop to Python configuration and task processes."""
 import argparse
 import json
 import multiprocessing as mp
@@ -47,9 +47,11 @@ class Runtime:
         from native_config import install_native_config
         self.native_config = install_native_config()
         from module.config.config import Config
+        from module.config.utils import convert_to_underscore
         os.chdir(self.root)
         self.Config = Config
-        self.menu, self.removed_tasks = task_selection()
+        self.menu = task_selection()
+        self.allowed_tasks = {convert_to_underscore(task) for tasks in self.menu.values() for task in tasks}
         self.emit = emit
         self.processes = {}
 
@@ -96,23 +98,19 @@ class Runtime:
             translations.update(json.loads(Path(__file__).with_name('translations.zh-CN.json').read_text('utf-8')))
             return dict(protocol=1, configs=self.list_configs(), menu=self.menu,
                         translations=translations)
-        if command == 'schema':
-            self.check_task(request['task'])
+        if command in ('schema', 'set'):
+            task = request['task']
+            self.check_task(task)
             config = self.config(name)
-            return dict(config=name, task=request['task'], groups=task_schema(config, request['task']),
+            if command == 'set':
+                if not set_task_arg(config, task, request['group'], request['argument'], request['value']):
+                    raise ValueError('上游配置模型拒绝了此修改')
+            return dict(config=name, task=task, groups=task_schema(config, task),
                         task_switches=self.task_switches(config))
         if command == 'export_logs':
             self.check_name(name)
             from diagnostics import export_logs
             return export_logs(self.root, Path(__file__).resolve().parents[1], name)
-        if command == 'set':
-            self.check_task(request['task'])
-            config = self.config(name)
-            ok = set_task_arg(config, request['task'], request['group'], request['argument'], request['value'])
-            if not ok:
-                raise ValueError('上游配置模型拒绝了此修改')
-            return dict(config=name, task=request['task'], groups=task_schema(config, request['task']),
-                        task_switches=self.task_switches(config))
         if command == 'create':
             numbers = [int(match.group(1)) for item in self.list_configs()
                        if (match := re.fullmatch(r'oas(\d+)', item))]
@@ -185,8 +183,7 @@ class Runtime:
 
     def check_task(self, task):
         from module.config.utils import convert_to_underscore
-        allowed = {convert_to_underscore(item) for tasks in self.menu.values() for item in tasks}
-        if convert_to_underscore(task) not in allowed:
+        if convert_to_underscore(task) not in self.allowed_tasks:
             raise ValueError('此任务已从当前版本移除')
 
     def stop(self, name):
