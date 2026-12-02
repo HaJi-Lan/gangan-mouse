@@ -27,12 +27,6 @@ class ConfigModel:
     InstallDependencies: bool = True
     RequirementsFile: str = "requirements.txt"
 
-    # Adb
-    AdbExecutable: str = "./toolkit/Lib/site-packages/adbutils/binaries/adb.exe"
-    ReplaceAdb: bool = True
-    AutoConnect: bool = True
-    InstallUiautomator2: bool = True
-
     # Ocr
     UseOcrServer: bool = False
     StartOcrServer: bool = False

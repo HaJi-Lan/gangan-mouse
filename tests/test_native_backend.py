@@ -5,7 +5,6 @@ import sys
 import json
 import tempfile
 import subprocess
-import shutil
 import threading
 import queue
 import unittest
@@ -80,51 +79,61 @@ class NativeBackendTests(unittest.TestCase):
 
     def test_window_capture_matches_python_gdi(self):
         import win32gui
+        from win32con import WS_POPUP
         from types import SimpleNamespace
         sys.path.insert(0, str(ROOT / 'runtime/upstream'))
         from module.device.method.windows_impl import Window
         # A hidden test-owned window; never capture or click the user's game.
-        hwnd = win32gui.CreateWindow('STATIC', 'GanganMouse capture test', 0,
+        hwnd = win32gui.CreateWindow('STATIC', 'GanganMouse capture test', WS_POPUP,
                                     -10000, -10000, 23, 17, 0, 0, 0, None)
         try:
-            window = SimpleNamespace(is_desktop_window=False, screenshot_size=(23,17), screenshot_handle_num=hwnd)
-            expected = Window.screenshot_window_background(window)
-            _, data = self.client.request('capture', hwnd=hwnd, width=23, height=17, client=False)
+            window = SimpleNamespace(root_handle_num=hwnd, screenshot_size=(23,17), screenshot_handle_num=hwnd,
+                                     desktop_window_restore_if_minimized=lambda: None,
+                                     _desktop_assert_window_pos=lambda _: None)
+            expected = Window.screenshot_desktop_bitblt(window)
+            _, data = self.client.request('capture', hwnd=hwnd, width=23, height=17, client=True)
             actual = np.frombuffer(data, np.uint8).reshape(17,23,3)
             np.testing.assert_array_equal(actual, expected)
+            if 'shared_frame' in self.client.features:
+                reply, shared = self.client.capture(hwnd, 23, 17)
+                self.assertEqual(reply.get('shared_bytes'), 23 * 17 * 3)
+                np.testing.assert_array_equal(np.frombuffer(shared, np.uint8).reshape(17,23,3), expected)
+                snapshot = bytes(shared)
+                self.client.capture(hwnd, 23, 17)
+                self.assertEqual(bytes(shared), snapshot)
+                self.assertIsNot(shared, data)
+                self.client.capture(hwnd, 19, 13)
+                self.assertEqual(bytes(shared), snapshot)
         finally:
             win32gui.DestroyWindow(hwnd)
 
-    def test_adb_arguments_and_png_transport_without_touching_any_device(self):
-        # Python's -s flag lets a test script stand in for adb's serial argument.
-        # The real ADB executable and user devices are never invoked by this test.
-        with tempfile.TemporaryDirectory(prefix='gangan native adb ') as temp:
-            stub = Path(temp) / 'fake adb.py'
-            stub.write_text('import json,sys\nprint(json.dumps(sys.argv[1:]))\n', encoding='utf-8')
-            fields = dict(executable=sys.executable, serial=str(stub))
-            _, data = self.client.request('adb', action='tap', x=123, y=456, **fields)
-            self.assertEqual(json.loads(data), ['shell', 'input', 'tap', '123', '456'])
-            _, data = self.client.request('adb', action='swipe', x=1, y=2,
-                                         end_x=3, end_y=4, duration_ms=250, **fields)
-            self.assertEqual(json.loads(data), ['shell', 'input', 'swipe', '1', '2', '3', '4', '250'])
-            frame = np.arange(18, dtype=np.uint8).reshape(2,3,3)
-            _, png = cv2.imencode('.png', frame)
-            stub.write_text(f'import sys\nsys.stdout.buffer.write({png.tobytes()!r})\n', encoding='utf-8')
-            _, data = self.client.request('adb', action='capture', **fields)
-            np.testing.assert_array_equal(cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR), frame)
-            for source in (frame, cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA), frame[:, :, 0]):
-                _, png = cv2.imencode('.png', source)
-                expected = cv2.cvtColor(cv2.imdecode(png, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
-                stub.write_text(f'import sys\nsys.stdout.buffer.write({png.tobytes()!r})\n', encoding='utf-8')
-                reply, data = self.client.request('adb', action='capture_rgb', **fields)
-                actual = np.frombuffer(data, np.uint8).reshape(reply['height'], reply['width'], 3)
-                np.testing.assert_array_equal(actual, expected)
-            stub.write_text('print("invalid screenshot")\n', encoding='utf-8')
-            with self.assertRaisesRegex(RuntimeError, 'invalid ADB PNG'):
-                self.client.request('adb', action='capture_rgb', **fields)
-            stub.write_text('import sys\nsys.stderr.write("test ADB failure")\nsys.exit(7)\n', encoding='utf-8')
-            with self.assertRaisesRegex(RuntimeError, 'test ADB failure'):
-                self.client.request('adb', action='tap', x=1, y=2, **fields)
+    def test_native_input_coordinate_conversion(self):
+        if 'desktop_input' not in self.client.features:
+            self.skipTest('requires unified desktop input')
+        import win32gui
+        import win32con
+        messages = []
+        def wndproc(hwnd, msg, wp, lp):
+            if msg in (win32con.WM_MOUSEMOVE, win32con.WM_LBUTTONDOWN, win32con.WM_LBUTTONUP):
+                messages.append((msg, lp & 0xffff, (lp >> 16) & 0xffff))
+            return win32gui.DefWindowProc(hwnd, msg, wp, lp)
+        wc = win32gui.WNDCLASS()
+        wc.lpszClassName = 'GanganMouseNativeInputTest'
+        wc.lpfnWndProc = wndproc
+        atom = win32gui.RegisterClass(wc)
+        hwnd = win32gui.CreateWindow(atom, '', win32con.WS_POPUP, -10000, -10000, 80, 60, 0, 0, 0, None)
+        try:
+            self.client.request('desktop_input', hwnd=hwnd, operation='drag', moves=[[20, 20]],
+                                end=[40, 30], hold=0, drag=[{'point': [30, 25], 'delay': 0}],
+                                width=160, height=120, virtual_width=80, virtual_height=60)
+            win32gui.PumpWaitingMessages()
+            self.assertEqual(messages, [(win32con.WM_MOUSEMOVE, 10, 10),
+                                        (win32con.WM_LBUTTONDOWN, 10, 10),
+                                        (win32con.WM_MOUSEMOVE, 15, 12),
+                                        (win32con.WM_LBUTTONUP, 20, 15)])
+        finally:
+            win32gui.DestroyWindow(hwnd)
+            win32gui.UnregisterClass(atom, None)
 
     def test_native_scheduler_matches_python_config_with_each_rule(self):
         code = '''
@@ -238,43 +247,6 @@ assert isinstance(get_ocr_model(), NativeTextSystem)
         result = subprocess.run([sys.executable, '-c', code, str(ROOT/'bridge')],
             cwd=ROOT/'runtime/upstream', env=env, capture_output=True, text=True, encoding='utf-8', timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_mumu_sdk_uses_requested_instance_and_keeps_logs_off_protocol(self):
-        compiler = ROOT/'.build-tools/w64devkit/bin/gcc.exe'
-        compiler = str(compiler) if compiler.is_file() else shutil.which('gcc')
-        if not compiler:
-            self.skipTest('requires the native OCR build compiler')
-        with tempfile.TemporaryDirectory(prefix='gangan mumu sdk ') as temp:
-            directory = Path(temp)/'shell/sdk'
-            directory.mkdir(parents=True)
-            source = Path(temp)/'sdk.c'
-            source.write_text('''
-#include <stdio.h>
-#include <wchar.h>
-#include <windows.h>
-__declspec(dllexport) int nemu_connect(const wchar_t *folder,int instance) {
-    printf("test SDK diagnostic\\n"); fflush(stdout); return instance+7;
-}
-__declspec(dllexport) int nemu_disconnect(int id) { return 0; }
-__declspec(dllexport) int nemu_capture_display(int id,int display,int len,int *w,int *h,unsigned char *data) {
-    if(display==99) Sleep(2000);
-    *w=3; *h=2;
-    if(len) { for(int i=0;i<24;i++) data[i]=(unsigned char)(i+id+display); }
-    return 0;
-}
-''', encoding='utf-8')
-            subprocess.run([compiler,'-shared','-o',str(directory/'external_renderer_ipc.dll'),str(source)],check=True,capture_output=True)
-            client = NativeClient(os.environ['GANGAN_TEST_NATIVE'])
-            try:
-                reply,data = client.request('nemu_capture',folder=temp,instance=1,display=2)
-                self.assertEqual((reply['width'],reply['height']),(3,2))
-                self.assertEqual(data,bytes(range(10,34)))
-                self.assertEqual(client.request('ping')[0]['protocol'],1)
-                with self.assertRaisesRegex(RuntimeError,'timed out'):
-                    client.request('nemu_capture',folder=temp,instance=1,display=99,timeout=0.05)
-                self.assertEqual(client.request('ping')[0]['protocol'],1)
-            finally:
-                client.close()
 
     def test_desktop_press_messages_only_reach_test_owned_window(self):
         import win32gui

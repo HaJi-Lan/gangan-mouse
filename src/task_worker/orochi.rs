@@ -16,7 +16,6 @@ struct Settings {
     soul: SoulSettings,
     role: Role,
     soul_buff: bool,
-    check_true_orochi: bool,
 }
 
 #[derive(Serialize)]
@@ -44,7 +43,6 @@ pub(super) enum Step {
     TakeOverBattle,
     ResumePendingBattle,
     WildFire { click: bool },
-    ScheduleTrueOrochi,
     Schedule { success: bool },
 }
 
@@ -69,13 +67,6 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
         Role::Wild => team(io, true)?,
     };
     io.call::<()>(Action::Goto { page: "main" })?;
-    if settings.check_true_orochi {
-        io.call::<()>(Action::Goto { page: "orochi" })?;
-        io.screenshot()?;
-        if io.appear("I_FIND_TS")? {
-            step::<(), _, _>(io, Step::ScheduleTrueOrochi)?;
-        }
-    }
     if settings.soul_buff {
         soul_buff(io, false)?;
     }

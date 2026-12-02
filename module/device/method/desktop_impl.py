@@ -1,22 +1,7 @@
 # This Python file uses the following encoding: utf-8
 """桌面客户端（阴阳师 PC 版）窗口控制实现。
 
-从 module/device/handle.py 拆出：桌面模式与模拟器模式除"窗口句柄怎么拿到"外没有
-任何共享逻辑，两者同处一个类会把 handle.py 撑到 1300+ 行，也让"移植到底动没动
-模拟器基线"难以一眼看清。这里用纯 mixin ``DesktopWindow`` 承载全部桌面分支
-（``Handle`` 继承它），handle.py 只保留模拟器逻辑与少量桌面内联判断。
-
-边界约定：
-- ``DesktopWindow`` 不定义 ``__init__``，全部实例状态由 ``Handle.__init__`` 的
-  桌面分支设置；类内方法名与 Handle 模拟器方法无重名，MRO 无歧义；
-- 本模块不反向依赖 handle.py，是叶子模块，无循环导入；
-- 模块级常量与 helper（``list_desktop_windows`` / ``desktop_prepare_profile`` /
-  ``desktop_launch_instance`` / ``dpi_awareness`` 等）一并住在这里，外部调用方直接
-  从本模块导入，不经 handle.py 转出——避免"补丁打在转出别名上静默失效"。
-
-PID 生命周期约定：客户端进程 PID 每次重启都会变，因此它**不写配置**，只活在
-运行时（实例 root_handle）；配了档案目录时另在档案内写 oas_instance.json 状态
-文件，供下次启动精确认领（多开必需，枚举无法区分多个同标题窗口的归属）。
+Handle binds the window and this module manages the desktop client process.
 """
 
 import os
@@ -27,22 +12,26 @@ import subprocess
 import time
 import ctypes
 from ctypes import c_long, byref, POINTER, Structure, wintypes
+import psutil
+from pywintypes import error as Win32Error
 
 from contextlib import contextmanager
 from pathlib import Path
 
-from win32api import SendMessage
+from win32api import GetLastError, SendMessage
+from winerror import ERROR_ACCESS_DENIED
+from win32event import CreateMutex
 from win32process import GetWindowThreadProcessId
-from win32gui import (GetWindowText, EnumWindows, GetWindowRect, IsWindow,
+from win32gui import (GetWindowText, EnumWindows, GetWindow, GetWindowRect, IsWindow, IsWindowVisible,
                       GetClientRect, ClientToScreen, GetWindowLong,
                       SetWindowPos, GetClassName, IsIconic, ShowWindow,
                       SetWindowText)
-from win32con import (WM_KEYDOWN, WM_KEYUP, VK_RETURN, GWL_STYLE, GWL_EXSTYLE,
+from win32con import (WM_KEYDOWN, WM_KEYUP, VK_RETURN, GWL_STYLE, GWL_EXSTYLE, GW_OWNER,
                       HWND_TOP, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE,
-                      SWP_SHOWWINDOW, SW_RESTORE)
+                      SWP_SHOWWINDOW, SW_RESTORE, WS_MAXIMIZE)
 
 from module.base.decorator import del_cached_property
-from module.exception import EmulatorNotRunningError
+from module.exception import DesktopWindowNotFound, RequestHumanTakeover
 from module.logger import logger
 
 
@@ -157,7 +146,7 @@ def dpi_awareness():
     物理 1280x720 的客户区只报 1024x576，BitBlt 也只能取到画面左上角那一块（右侧
     侧边栏与底部菜单栏直接丢失）。桌面客户端进程是 Per-Monitor DPI 感知、按物理
     像素原生渲染，因此桌面分支的窗口测量与截图必须在感知上下文里做才能拿到完整的
-    物理像素画面。用线程级而非进程级，是为了不影响模拟器直控路径既有的逻辑像素假设。
+    物理像素画面。用线程级 DPI 感知，避免影响其他窗口操作的坐标解释。
     """
     user32 = ctypes.windll.user32
     previous = None
@@ -259,10 +248,10 @@ def _desktop_pid_under_root(pid, root) -> bool:
     return exe.startswith(root + os.sep)
 
 
-def list_desktop_windows(titles=None) -> list:
+def list_desktop_windows(titles=None, *, selectable=False) -> list:
     """枚举当前所有桌面客户端窗口。
 
-    返回 [{'pid': int, 'title': str, 'hwnd': int, 'x': int, 'y': int}]，按屏幕位置
+    返回窗口句柄、进程、标题、屏幕位置和客户区尺寸，按屏幕位置
     排序。桌面客户端多开时窗口标题完全相同，只能靠 PID 区分，附带左上角坐标是为了
     按"窗口摆在哪"对号入座。按坐标排序保证同一组窗口每次枚举顺序稳定
     （EnumWindows 的返回顺序随 Z 序变化）。
@@ -282,23 +271,121 @@ def list_desktop_windows(titles=None) -> list:
     result = []
     with dpi_awareness():
         for hwnd in handles:
-            title = GetWindowText(hwnd)
-            if title not in wanted:
-                continue
             try:
+                title = GetWindowText(hwnd)
+                pid = GetWindowThreadProcessId(hwnd)[1]
+                if selectable:
+                    if not title or not IsWindowVisible(hwnd) or GetWindow(hwnd, GW_OWNER):
+                        continue
+                    if GetClassName(hwnd) == DESKTOP_LOGIN_POPUP_CLASS:
+                        continue
+                    if title not in wanted and Path(_desktop_process_image(pid)).name.lower() not in (
+                            'onmyoji.exe', 'onmyoji_future.exe'):
+                        continue
+                elif title not in wanted:
+                    continue
                 rect = GetWindowRect(hwnd)
+                left, top, right, bottom = GetClientRect(hwnd)
             except Exception:
                 # 窗口在枚举与取矩形之间被关闭，跳过即可
                 continue
             result.append({
-                'pid': GetWindowThreadProcessId(hwnd)[1],
+                'pid': pid,
                 'title': title,
                 'hwnd': hwnd,
                 'x': rect[0],
                 'y': rect[1],
+                'width': right - left,
+                'height': bottom - top,
             })
-    result.sort(key=lambda w: (w['x'], w['y'], w['pid']))
+    result.sort(key=lambda w: (w['x'], w['y'], w['pid'], w['hwnd']))
     return result
+
+
+DESKTOP_TARGET_LOST = '所选桌面窗口已关闭或已更换，请在执行面板刷新窗口列表并重新选择'
+
+
+def desktop_window_identity(hwnd, pid) -> str:
+    """用进程创建时间区分被 Windows 重用的窗口句柄和 PID。"""
+    try:
+        if hwnd and IsWindow(hwnd) and GetWindowThreadProcessId(hwnd)[1] == pid:
+            return f'{hwnd}:{pid}:{psutil.Process(pid).create_time()}'
+    except (Win32Error, psutil.Error):
+        pass
+    return ''
+
+
+def desktop_selected_window(target):
+    match = re.fullmatch(r'(\d{1,20}):(\d{1,10}):\d+(?:\.\d+)?', target)
+    if match:
+        hwnd, pid = map(int, match.groups())
+        try:
+            if desktop_window_identity(hwnd, pid) == target:
+                return pid, hwnd
+        except OverflowError:
+            pass
+    raise RequestHumanTakeover(DESKTOP_TARGET_LOST)
+
+
+def _desktop_client_size(hwnd):
+    """读取当前 DPI 上下文中的客户区尺寸，窗口已关闭时返回 None。"""
+    if not hwnd or not IsWindow(hwnd):
+        return None
+    try:
+        left, top, right, bottom = GetClientRect(hwnd)
+    except Win32Error as exc:
+        logger.warning(f'GetClientRect failed (hwnd={hwnd}): {exc}')
+        return None
+    return right - left, bottom - top
+
+
+def _desktop_resize_window(hwnd, width, height, *, flags, report_access_denied=False):
+    """按物理像素调整客户区。窗口失效时返回 None，供自动模式重新绑定。"""
+    with dpi_awareness():
+        size = _desktop_client_size(hwnd)
+        if size is None:
+            return None
+        desired = (width, height)
+        logger.info(f'Desktop client size: {size[0]}x{size[1]} (physical), target {width}x{height}')
+        if size == desired:
+            return False
+
+        try:
+            style = GetWindowLong(hwnd, GWL_STYLE)
+            ex_style = GetWindowLong(hwnd, GWL_EXSTYLE)
+            total_w, total_h = _window_total_size(width, height, style, ex_style)
+            # 根据实际客户区校准边框误差。
+            for _ in range(6):
+                SetWindowPos(hwnd, HWND_TOP, 0, 0, total_w, total_h, flags)
+                size = _desktop_client_size(hwnd)
+                if size is None:
+                    return None
+                if size == desired:
+                    return True
+                total_w += width - size[0]
+                total_h += height - size[1]
+        except Win32Error as exc:
+            logger.warning(f'调整桌面窗口尺寸失败 (hwnd={hwnd}): {exc}')
+            if report_access_denied and exc.winerror == ERROR_ACCESS_DENIED:
+                raise RequestHumanTakeover(
+                    f'无法校准窗口（当前客户区 {size[0]}×{size[1]}，Windows 拒绝访问）。'
+                    '请关闭肝肝鼠并以管理员身份重新运行，或以普通权限重新启动游戏。'
+                ) from exc
+            return False if IsWindow(hwnd) else None
+        return True
+
+
+def desktop_resize_selected_window(target, width=1280, height=720) -> bool:
+    """调整用户选中的窗口并核对客户区尺寸。"""
+    _, hwnd = desktop_selected_window(target)
+    if IsIconic(hwnd) or GetWindowLong(hwnd, GWL_STYLE) & WS_MAXIMIZE:
+        ShowWindow(hwnd, SW_RESTORE)
+        _, hwnd = desktop_selected_window(target)
+    flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW
+    _desktop_resize_window(hwnd, width, height, flags=flags, report_access_denied=True)
+    desktop_selected_window(target)
+    with dpi_awareness():
+        return _desktop_client_size(hwnd) == (width, height)
 
 
 # ---------------------------------------------------------------------- 多开档案隔离
@@ -710,61 +797,12 @@ def desktop_spawn_client(exe: str, root: str, profile=None, timeout: int = 90,
             ctypes.windll.kernel32.CloseHandle(wintypes.HANDLE(job))
 
 
-def desktop_launch_instance(config) -> bool:
-    """「启动实例」按钮的落地动作：按 config.script.desktop 参数拉起一个客户端实例。
-
-    在 GUI/主进程里执行（script_set_arg 的副作用），不依赖 worker 的 Device 实例：
-    启动、Job 归属、档案状态文件都是模块级能力，worker 下次需要窗口时按状态文件
-    认领。已在运行（状态文件里的 PID 还活着）则跳过，避免多开出一个。
-    """
-    desktop = getattr(config.script, 'desktop', None)
-    if desktop is None or not desktop.enable:
-        logger.error('未启用桌面客户端模式（script.desktop.enable），已忽略启动请求')
-        return False
-    root = desktop_install_root(desktop.game_path)
-    if not root:
-        logger.error('未找到阴阳师桌面客户端安装目录，'
-                     '请在 设置-Script-桌面客户端 中填写 游戏安装目录')
-        return False
-    exe = desktop_game_exe(root)
-    if not exe:
-        logger.error(f'未找到游戏程序（bin\\onmyoji.exe 或 Launch.exe）：{root}')
-        return False
-    profile = desktop_profile_path(desktop.profile_dir)
-    if profile is not None:
-        try:
-            desktop_prepare_profile_if_needed(profile, root)
-        except Exception as e:
-            logger.error(f'准备多开档案失败，拒绝启动（避免登录到错误账号）: {e}')
-            return False
-    state = desktop_read_instance_state(profile)
-    state_pid = state.get('pid')
-    if state_pid and desktop_pid_alive(state_pid):
-        logger.info(f'客户端实例已在运行（PID={state_pid}），跳过启动')
-        return True
-    # 按钮路径不经过 Device.desktop_bind_pid，窗口标题改名在这里补上：
-    # 绑定瞬间（on_bound）就改，与 Device 流程同一时机
-    result = desktop_spawn_client(
-        exe, root, profile,
-        on_bound=lambda pid, hwnd: desktop_rename_window(hwnd, config))
-    if result is None:
-        return False
-    bound_pid, spawned = result
-    if not bound_pid:
-        logger.error('客户端已启动但未识别到游戏窗口')
-        return False
-    # 状态文件供 worker 认领；PID 不写配置，只活在这里与运行时
-    desktop_write_instance_state(profile, bound_pid)
-    logger.info(f'已按按钮请求启动客户端实例 PID={bound_pid}')
-    return True
-
-
 def find_desktop_window_by_pid(pid, titles=None) -> int:
-    """按 PID 查找桌面客户端窗口，返回窗口句柄；未找到抛 EmulatorNotRunningError。
+    """按 PID 查找桌面客户端窗口，返回窗口句柄；未找到抛 DesktopWindowNotFound。
 
     「找不到窗口」记 warning 而非 error：本方法的调用方多为探测存在性
     （desktop_window_exists 判断是否需要重拉、_desktop_wait_closed 确认已关闭），
-    找不到是正常答案。真正的故障由上层在拿到 EmulatorNotRunningError 后判定，
+    找不到是正常答案。真正的故障由上层在拿到 DesktopWindowNotFound 后判定，
     这样真故障不会被淹没在每轮任务收尾都出现的噪音里。
 
     同一 PID 下可能同时存在多个标题命中的顶层窗口（客户端多开共用同一标题；
@@ -783,7 +821,7 @@ def find_desktop_window_by_pid(pid, titles=None) -> int:
         pid_int = int(str(pid))
     except (TypeError, ValueError):
         logger.error(f'Invalid desktop PID: {pid}')
-        raise EmulatorNotRunningError(f'Invalid desktop client PID: {pid}')
+        raise DesktopWindowNotFound(f'Invalid desktop client PID: {pid}')
 
     wanted = tuple(titles) if titles else DESKTOP_WINDOW_TITLES
 
@@ -814,7 +852,7 @@ def find_desktop_window_by_pid(pid, titles=None) -> int:
     if best:
         return best
     logger.warning(f'Desktop client window not found, PID={pid}')
-    raise EmulatorNotRunningError(f'Desktop client window not found, PID={pid}')
+    raise DesktopWindowNotFound(f'Desktop client window not found, PID={pid}')
 
 
 def _desktop_best_window(pid, fallback: int = 0, titles=None) -> int:
@@ -825,7 +863,7 @@ def _desktop_best_window(pid, fallback: int = 0, titles=None) -> int:
     """
     try:
         return find_desktop_window_by_pid(pid, titles)
-    except EmulatorNotRunningError:
+    except DesktopWindowNotFound:
         return fallback
 
 
@@ -923,13 +961,19 @@ class DesktopWindow:
         只用实例 root_handle：PID 不写配置，本会话的窗口存在性判断必须以实例状态
         为准。root_handle 为空说明还没绑定过（未启动/未认领），按未运行处理。
         """
+        if self.desktop_window_target():
+            try:
+                self._desktop_assert_selected_window()
+                return True
+            except RequestHumanTakeover:
+                return False
         pid = getattr(self, 'root_handle', None)
         if not pid:
             return False
         try:
             find_desktop_window_by_pid(pid, self._desktop_titles())
             return True
-        except EmulatorNotRunningError:
+        except DesktopWindowNotFound:
             return False
 
     def _desktop_wait_window_ready(self, pid, wait: float = DESKTOP_WINDOW_READY_WAIT) -> bool:
@@ -943,7 +987,7 @@ class DesktopWindow:
             try:
                 find_desktop_window_by_pid(pid, self._desktop_titles())
                 return True
-            except EmulatorNotRunningError:
+            except DesktopWindowNotFound:
                 pass
             if time.time() >= deadline:
                 logger.error(f'Desktop client process alive but window not ready in {wait}s, PID={pid}')
@@ -969,23 +1013,8 @@ class DesktopWindow:
         OAS 进程未声明 DPI 感知，PostMessage 的 lParam 会被系统按该空间解释，
         因此后台输入的坐标必须换算到这里，而不是截图所用的物理空间。
         """
+        self._desktop_assert_selected_window()
         rect = GetClientRect(self.screenshot_handle_num)
-        return rect[2] - rect[0], rect[3] - rect[1]
-
-    def _desktop_client_size(self, hwnd):
-        """读窗口客户区物理尺寸，句柄已失效返回 None。
-
-        客户端从登录界面切到游戏主窗口时会销毁重建渲染窗口，因此调整窗口期间的任何
-        一次 Win32 调用都可能撞上失效句柄。GetClientRect 对废句柄抛
-        (1400, '无效的窗口句柄')，不接住会直接崩掉整个脚本进程。
-        """
-        if not IsWindow(hwnd):
-            return None
-        try:
-            rect = GetClientRect(hwnd)
-        except Exception as e:
-            logger.warning(f'GetClientRect failed (hwnd={hwnd}): {e}')
-            return None
         return rect[2] - rect[0], rect[3] - rect[1]
 
     def _desktop_clear_handle_cache(self) -> None:
@@ -1005,9 +1034,11 @@ class DesktopWindow:
         用于两类句柄刷新：窗口重建（登录界面切游戏主窗口）后更换句柄，以及同一 PID
         下换到客户区更大的那个候选窗口。进程还活着，不需要重拉客户端。
         """
+        if self.desktop_window_target():
+            return self.desktop_window_exists()
         try:
             hwnd = find_desktop_window_by_pid(self.root_handle, self._desktop_titles())
-        except EmulatorNotRunningError:
+        except DesktopWindowNotFound:
             return False
         if hwnd != self.root_handle_num:
             logger.info(f'Desktop window handle changed, rebind hwnd {self.root_handle_num} -> {hwnd}')
@@ -1016,7 +1047,7 @@ class DesktopWindow:
         return True
 
     def desktop_window_set_size(self, width: int = 1280, height: int = 720) -> bool:
-        """桌面模式：检测窗口客户区尺寸，非目标大小时用 SetWindowPos 调整到 width×height。
+        """自动绑定模式：调整客户区尺寸。手动选择的窗口在选择时调整。
 
         窗口位置保持不变；返回是否执行了调整。全过程在 DPI 感知上下文内完成，
         GetClientRect/SetWindowPos 处理的都是物理像素，因此目标尺寸无需按缩放比换算，
@@ -1026,10 +1057,12 @@ class DesktopWindow:
         失效。此时不抛异常也不重拉客户端（进程还活着），而是按 PID 重新绑定重建后的
         窗口再试，最多 DESKTOP_RESIZE_ATTEMPTS 轮。
         """
-        if not getattr(self, 'is_desktop_window', False):
+        if not getattr(self, 'is_desktop_window', False) or self.desktop_window_target():
             return False
         for attempt in range(1, DESKTOP_RESIZE_ATTEMPTS + 1):
-            result = self._desktop_try_set_size(width, height)
+            hwnd = self.root_handle_num
+            self._desktop_assert_window_pos(hwnd)
+            result = _desktop_resize_window(hwnd, width, height, flags=SWP_NOMOVE | SWP_SHOWWINDOW)
             if result is not None:
                 return result
             if attempt >= DESKTOP_RESIZE_ATTEMPTS:
@@ -1042,68 +1075,24 @@ class DesktopWindow:
                        f'window kept invalid')
         return False
 
-    def _desktop_try_set_size(self, width: int, height: int):
-        """单轮尝试调整窗口尺寸。
-
-        返回 True/False 表示本轮已得出结论（是否执行了调整）；返回 None 表示句柄失效，
-        需由调用方重新绑定窗口后再试。三态的意义在于把「尺寸本来就对」（False）和
-        「窗口正在重建」（None）区分开，否则前者会白等重试。
-        """
-        hwnd = self.root_handle_num
-        if not hwnd or not IsWindow(hwnd):
-            logger.warning(f'Desktop window handle invalid (hwnd={hwnd})')
-            return None
-        with dpi_awareness():
-            size = self._desktop_client_size(hwnd)
-            if size is None:
-                logger.warning(f'Desktop window vanished before resize (hwnd={hwnd})')
-                return None
-            client_w, client_h = size
-            logger.info(f'Desktop client size: {client_w}x{client_h} (physical), target {width}x{height}')
-            # 多开摆位与尺寸校准解耦：客户端启动后会自行把窗口挪回屏幕中央，
-            # 摆位只挂在「尺寸不对」的分支上会被尺寸已正确的窗口整份跳过
-            self._desktop_assert_window_pos(hwnd)
-            if client_w == width and client_h == height:
-                logger.info('Desktop client size already matches target')
-                return False
-            # 用 AdjustWindowRectEx 精确计算含标题栏/边框的窗口总尺寸
-            style = GetWindowLong(hwnd, GWL_STYLE)
-            ex_style = GetWindowLong(hwnd, GWL_EXSTYLE)
-            total_w, total_h = _window_total_size(width, height, style, ex_style)
-            logger.info(f'Resize desktop window to {total_w}x{total_h} to get client {width}x{height}')
-            try:
-                SetWindowPos(hwnd, HWND_TOP, 0, 0, total_w, total_h, SWP_NOMOVE | SWP_SHOWWINDOW)
-            except Exception as e:
-                # 拒绝访问通常是目标窗口权限更高（游戏以管理员运行）或客户端锁定窗口大小
-                logger.error(f'SetWindowPos failed: {e}. '
-                             f'请以管理员身份运行 OAS，或手动把游戏窗口设为 1280x720')
-                return False
-            # 校准：SetWindowPos 后的实际客户区可能与目标差几像素，按差值持续修正。
-            # SetWindowPos 本身可能正好撞上客户端重建窗口，因此每轮都要重新确认句柄有效
-            for _ in range(5):
-                size = self._desktop_client_size(hwnd)
-                if size is None:
-                    logger.warning(f'Desktop window vanished during resize (hwnd={hwnd}), '
-                                   f'client is rebuilding its window')
-                    return None
-                cw, ch = size
-                if cw == width and ch == height:
-                    return True
-                total_w += width - cw
-                total_h += height - ch
-                logger.info(f'Calibrate desktop window to {total_w}x{total_h}, current client {cw}x{ch}')
-                try:
-                    SetWindowPos(hwnd, HWND_TOP, 0, 0, total_w, total_h, SWP_NOMOVE | SWP_SHOWWINDOW)
-                except Exception as e:
-                    logger.warning(f'SetWindowPos failed during calibration (hwnd={hwnd}): {e}')
-                    return None
-            return True
-
     # ------------------------------------------------------------------ 桌面客户端自动生命周期
 
     def desktop_profile_dir(self):
         """返回多开档案目录（Path）；未配置 script.desktop.profile_dir 时返回 None。"""
+        if self.desktop_window_target():
+            return None
         return desktop_profile_path(getattr(self.config.script.desktop, 'profile_dir', ''))
+
+    def desktop_window_target(self) -> str:
+        return getattr(self, '_desktop_bound_target',
+                       getattr(self.config.script.desktop, 'window_target', ''))
+
+    def _desktop_assert_selected_window(self):
+        target = self.desktop_window_target()
+        if target:
+            pid, hwnd = desktop_selected_window(target)
+            if str(pid) != self.root_handle or hwnd != self.root_handle_num:
+                raise RequestHumanTakeover(DESKTOP_TARGET_LOST)
 
     def desktop_window_pos(self):
         """返回配置的窗口摆位 (x, y)；未配置返回 None。"""
@@ -1135,6 +1124,8 @@ class DesktopWindow:
         USERPROFILE 都落在档案内，每个档案拥有独立的 Documents 与 SDK 账号库
         （多开账号隔离）；未配置时行为不变。
         """
+        if self.desktop_window_target():
+            raise RequestHumanTakeover(DESKTOP_TARGET_LOST)
         root = self.desktop_resolve_install_root()
         if not root:
             logger.error('未找到阴阳师桌面客户端安装目录，'
@@ -1253,6 +1244,9 @@ class DesktopWindow:
            只剩一个候选时才认领。多开时各实例标题相同，枚举无法区分归属，
            宁可重拉一个自己的，也不能控制别人的客户端。
         """
+        target = self.desktop_window_target()
+        if target:
+            return desktop_selected_window(target)
         profile = self.desktop_profile_dir()
         state = desktop_read_instance_state(profile)
         state_pid = state.get('pid')
@@ -1261,7 +1255,7 @@ class DesktopWindow:
                 try:
                     return int(state_pid), find_desktop_window_by_pid(
                         state_pid, self._desktop_titles())
-                except EmulatorNotRunningError:
+                except DesktopWindowNotFound:
                     # 进程活着、窗口还没就绪：交调用方等，不能重拉（会多开）
                     return int(state_pid), 0
             # PID 已死：状态失效，清掉免得下次误判
@@ -1303,6 +1297,17 @@ class DesktopWindow:
         just_launched=True 表示窗口是本轮新拉起的，必然未登录；
         False 表示认领已存在的窗口，登录态由 find_desktop_login_popup() 实测判断。
         """
+        target = self.desktop_window_target()
+        if target and desktop_selected_window(target) != (int(pid), hwnd):
+            raise RequestHumanTakeover(DESKTOP_TARGET_LOST)
+        if getattr(self, '_desktop_claim_pid', None) != pid:
+            claim = CreateMutex(None, False, f'Local\\GanganMouse-Desktop-{pid}')
+            if GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+                claim.Close()
+                raise RequestHumanTakeover(f'桌面客户端 PID {pid} 已由另一个任务控制')
+            self._desktop_claim = claim
+            self._desktop_claim_pid = pid
+        self._desktop_bound_target = target
         self.root_handle = str(pid)
         if hwnd:
             self.root_handle_num = hwnd
@@ -1387,6 +1392,9 @@ class DesktopWindow:
         PID 只活在运行时：关闭后清除档案状态文件，下次启动由启动/重拉链路重新拉起
         并绑定新 PID（不写配置）。
         """
+        # 选择了现有窗口时，游戏的生命周期由用户管理。
+        if self.desktop_window_target():
+            return True
         # 客户端关闭后必然未登录，下次启动需重新走登录流程
         self._desktop_login_done = False
         # PID 要在清理句柄前取，后面的验证全靠它
@@ -1463,6 +1471,8 @@ class DesktopWindow:
         直接拿这个废句柄去 GetClientRect，抛 (1400, '无效的窗口句柄') 搞崩整个进程。
         """
         self.root_handle_num = 0
+        self._desktop_claim = None
+        self._desktop_claim_pid = None
         # 截图句柄缓存指向的也是刚被销毁的窗口，一并失效
         self._desktop_clear_handle_cache()
 
@@ -1497,10 +1507,11 @@ class DesktopWindow:
     def desktop_window_restore_if_minimized(self, wait: float = 3.0) -> bool:
         """桌面窗口被最小化（用户误操作）时还原并等待客户区恢复，返回是否发生过还原。
 
-        还原成功后若客户区尺寸偏离目标（1280x720），一并重校准，保证识别 1:1。
+        自动绑定模式会在还原后重新校准尺寸。
         """
         if not getattr(self, 'is_desktop_window', False):
             return False
+        self._desktop_assert_selected_window()
         hwnd = self.root_handle_num
         if not hwnd or not IsIconic(hwnd):
             return False

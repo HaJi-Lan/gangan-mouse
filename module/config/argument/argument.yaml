@@ -17,35 +17,6 @@ Scheduler:
   ServerUpdate:
     value: 00:00
     display: hide
-Emulator:
-  Serial:
-    value: auto
-    valuetype: str
-  PackageName:
-    value: auto
-    option: [ auto, ]
-  ServerName:
-    value: disabled
-    option: [ disabled, ]
-  ScreenshotMethod:
-    value: auto
-    option: [ auto, ADB, ADB_nc, uiautomator2, aScreenCap, aScreenCap_nc, DroidCast, DroidCast_raw, scrcpy ]
-  ControlMethod:
-    value: minitouch
-    option: [ ADB, uiautomator2, minitouch, Hermit, MaaTouch ]
-  ScreenshotDedithering: false
-  AdbRestart: false
-RestartEmulator:
-  Enable: false
-  EmulatorData:
-    type: textarea
-    mode: yaml
-    value: |-
-      emulator:
-      name:
-      path:
-  ErrorRestart: False
-  DailyRestart: False
 Error:
   HandleError: true
   SaveError: true
@@ -657,17 +628,6 @@ Daemon:
 OpsiDaemon:
   RepairShip: true
   SelectEnemy: true
-Benchmark:
-  DeviceType:
-    value: emulator
-    option: [
-      emulator, emulator_android_12,
-      plone_cloud_with_adb, phone_cloud_without_adb,
-      android_phone, android_phone_12, android_phone_vmos
-    ]
-  TestScene:
-    value: screenshot_click
-    option: [ screenshot_click, screenshot, click ]
 AzurLaneUncensored:
   Repository: https://gitee.com/LmeSzinc/AzurLaneUncensored
 GameManager:

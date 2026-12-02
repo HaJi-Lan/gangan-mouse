@@ -149,9 +149,8 @@ pub fn run(command: &str) -> Result {
         "BondlingFairyland" => farming::bondling(&mut io)?,
         "RealmRaid" => realm_raid::run(&mut io)?,
         "MemoryScrolls" => scrolls::run(&mut io)?,
-        "KekkaiUtilize" | "KekkaiActivation" | "CollectiveMissions" | "Hunt" |
-        "RyouToppa" | "AbyssShadows" | "DemonRetreat" | "GuildBanquet" |
-        "GuildActivityMonitor" | "Dokan" => guild::run(&mut io, command)?,
+        "KekkaiUtilize" | "KekkaiActivation" | "RyouToppa" | "AbyssShadows" |
+        "DemonRetreat" | "GuildActivityMonitor" | "Dokan" => guild::run(&mut io, command)?,
         "ActivityShikigami" | "MetaDemon" | "FrogBoss" | "Restart" => activities::run(&mut io, command)?,
         _ => return Err(format!("unsupported native task: {command}").into()),
     }

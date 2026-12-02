@@ -66,8 +66,7 @@ class DiagnosticsTests(unittest.TestCase):
 
     def test_clicks_use_original_immediate_dispatch(self):
         method = Mock()
-        device = NS(config=NS(script=NS(device=NS(control_method='minitouch'))),
-                    click_methods={'minitouch': method}, click_adb=Mock(), handle_control_check=Mock())
+        device = NS(click_window_message=method, handle_control_check=Mock())
         Control.click(device, 1, 2)
         Control.click(device, 3, 4)
         self.assertFalse(hasattr(device, '_next_desktop_click'))

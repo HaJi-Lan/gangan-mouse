@@ -42,6 +42,17 @@ class NativeVisionTests(unittest.TestCase):
                     self.compare(source,template,mask)
                     self.compare(source,rng.integers(0,256,template.shape,dtype=np.uint8),mask)
 
+    def test_strided_inputs_and_independent_writable_results(self):
+        rng = np.random.default_rng(326)
+        source = rng.integers(0, 256, (32, 44, 3), dtype=np.uint8)[:, ::-2]
+        template = source[3:11, 5:14]
+        mask = rng.integers(0, 2, (8, 18), dtype=np.uint8)[:, ::2]
+        first = self.compare(source, template, mask)
+        second = self.client.match_map(source, template, mask)
+        original = second[3, 5]
+        first[3, 5] = -1.0
+        self.assertEqual(second[3, 5], original)
+
     def test_fft_rgb_gray_mask_and_search_edges(self):
         rng=np.random.default_rng(316)
         for channels in (1,3):

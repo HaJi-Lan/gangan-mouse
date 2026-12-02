@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from functools import cached_property
 import os
 
+from native_backend import array_bytes
+
 
 def uses_native_ocr(deploy):
     if not os.environ.get('GANGAN_NATIVE_EXE') or os.environ.get('GANGAN_NATIVE_MODE', 'rust') != 'rust':
@@ -19,16 +21,16 @@ class NativePredictor:
     def run(self, outputs, inputs):
         import numpy as np
         tensor = next(iter(inputs.values())).astype('<f4', copy=False)
-        reply, data = self.client.request('ocr_infer', tensor.tobytes(),
+        reply, data = self.client.request('ocr_infer', array_bytes(tensor),
                                           model=self.model, shape=list(tensor.shape))
-        return [np.frombuffer(data, dtype='<f4').reshape(reply['shape']).copy()]
+        return [np.frombuffer(data, dtype='<f4').reshape(reply['shape'])]
 
     def run_images(self, images, padded_width, kind):
         import numpy as np
-        reply, data = self.client.request('ocr_image_infer', b''.join(image.tobytes() for image in images),
+        reply, data = self.client.request('ocr_image_infer', tuple(map(array_bytes, images)),
             model=self.model, widths=[image.shape[1] for image in images], height=images[0].shape[0],
             padded_width=padded_width, kind=kind)
-        return np.frombuffer(data, dtype='<f4').reshape(reply['shape']).copy()
+        return np.frombuffer(data, dtype='<f4').reshape(reply['shape'])
 
 
 class NativeCTC:
@@ -44,7 +46,7 @@ class NativeCTC:
         if label is not None or predictions.dtype != np.float32 or not np.isfinite(predictions).all():
             return self.reference(predictions, label, *args, **kwargs)
         mask = self.reference.char_mask
-        reply, _ = self.client.request('ctc_decode', predictions.astype('<f4', copy=False).tobytes(),
+        reply, _ = self.client.request('ctc_decode', array_bytes(predictions.astype('<f4', copy=False)),
             shape=list(predictions.shape), characters=self.reference.character,
             allowed=None if mask is None else np.flatnonzero(mask).tolist())
         return [(r['text'], float('nan') if r['score'] is None else r['score']) for r in reply['results']]

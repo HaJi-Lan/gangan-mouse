@@ -62,23 +62,18 @@ class ScriptTask(GameUi, GuildActivityMonitorAssets):
         """启动活动监控循环"""
         monitor_config = self.config.guild_activity_monitor.guild_activity_monitor_combat_time
         interval = monitor_config.detection_interval
-        use_ocr = monitor_config.use_ocr
         keywords = list(keyword_map.keys())
         logger.info(f"开始阴阳寮活动监控，持续{monitor_config.monitor_duration}分钟，"
-                    f"每{interval}秒检测一次，模式: {'ocr' if use_ocr else 'adb'}")
+                    f"每{interval}秒检测一次，模式: OCR")
 
         check_timer = Timer(monitor_config.monitor_duration * 60)
         check_timer.start()
         log_timer = Timer(60)
         log_timer.start()
 
-        if use_ocr:
-            init_keyword = self.get_notification_info_ocr(keywords)
-            logger.info(f"初始通知关键字: {init_keyword or '无'}")
-        else:
-            init_time, _ = self.get_notification_info(keywords)
+        self.screenshot()
+        init_keyword = self.get_notification_info_ocr(keywords)
 
-        stuck_interval = Timer(280)
         while True:
             if not stuck_interval.started() or stuck_interval.reached():
                 self.device.stuck_record_clear()
@@ -96,16 +91,9 @@ class ScriptTask(GameUi, GuildActivityMonitorAssets):
 
             self.screenshot()
 
-            if use_ocr:
-                notification_text = self.get_notification_info_ocr(keywords)
-                if notification_text and notification_text != init_keyword:
-                    self.trigger_activity_task(notification_text, keyword_map[notification_text])
-            else:
-                current_time, notification_text = self.get_notification_info(keywords)
-                if current_time > init_time and notification_text:
-                    task_name = keyword_map.get(notification_text)
-                    if task_name:
-                        self.trigger_activity_task(notification_text, task_name)
+            notification_text = self.get_notification_info_ocr(keywords)
+            if notification_text and notification_text != init_keyword:
+                self.trigger_activity_task(notification_text, keyword_map[notification_text])
 
             time.sleep(interval)
 
@@ -117,27 +105,6 @@ class ScriptTask(GameUi, GuildActivityMonitorAssets):
         self.set_next_run(task='GuildActivityMonitor', success=False, finish=False, server=False,
                           target=datetime.now() + timedelta(minutes=monitor_config.recheck_interval))
         raise TaskEnd('GuildActivityMonitor')
-
-    def get_notification_info(self, keywords: list) -> tuple:
-        """通过adb读取系统通知，返回最新活动通知的时间戳和关键字"""
-        try:
-            output = self.device.adb_shell(['dumpsys', 'notification', '--noredact'])
-            notification_blocks = re.findall(r'(when=(\d+)[\s\S]*?(?=when=|\Z))', output)
-            if not notification_blocks:
-                return 0, ""
-            latest_time = 0
-            latest_text = ""
-            for block, time_str in notification_blocks:
-                current_time = float(time_str)
-                for keyword in keywords:
-                    if keyword in block and current_time > latest_time:
-                        latest_time = current_time
-                        latest_text = keyword
-                        break
-            return latest_time, latest_text
-        except Exception as e:
-            logger.warning(f"获取通知失败: {e}")
-            return 0, ""
 
     def get_notification_info_ocr(self, keywords: list) -> str:
         """通过OCR识别屏幕通知区域，返回活动关键字"""

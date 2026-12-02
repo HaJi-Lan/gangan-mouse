@@ -15,9 +15,6 @@ class GuildTask(NativeTask):
         if command == 'KekkaiActivation':
             config = self.config.kekkai_activation.activation_config
             return config.exchange_before, config.exchange_max
-        if command == 'Hunt':
-            config = self.config.hunt.hunt_config
-            return config.kirin_group_team, config.netherworld_group_team
         if command == 'RyouToppa':
             config = self.config.ryou_toppa
             raid = config.raid_config
@@ -37,7 +34,7 @@ class GuildTask(NativeTask):
             self._native_monitor_start = datetime.now()
             return dict(weekdays=sorted({int(day) for day in re.findall(r'\d+', config.run_days)
                                         if 1 <= int(day) <= 7}),
-                        today=self._native_monitor_start.weekday() + 1, ocr=config.use_ocr,
+                        today=self._native_monitor_start.weekday() + 1, ocr=True,
                         duration=config.monitor_duration * 60, interval=config.detection_interval)
         if command == 'Dokan':
             config = self.config.dokan.dokan_config
@@ -58,11 +55,9 @@ class GuildTask(NativeTask):
         operations = {
             'enter_realm': 'goto_realm', 'utilize_card': 'check_utilize_add',
             'harvest_shared_card': 'check_utilize_harvest', 'harvest_card': 'harvest_card',
-            'hunt_kirin': 'kirin', 'hunt_netherworld': 'netherworld',
-            'plan_hunt': 'plan_tomorrow_hunt', 'open_toppa': 'start_ryou_toppa',
+            'open_toppa': 'start_ryou_toppa',
             'plan_toppa': 'plan_tomorrow_ryoutoppa', 'flush_areas': 'flush_area_cache',
             'enter_abyss': 'goto_abyss_shadows', 'return_home': 'goto_main',
-            'finish_banquet': 'set_config', 'plan_banquet': 'plan_next_run',
         }
         if op in operations:
             getattr(self, operations[op])()
@@ -78,28 +73,6 @@ class GuildTask(NativeTask):
             self.recive_guild_ap_or_assets(self.config.kekkai_utilize.utilize_config.harvest_guild_max_times)
         elif op == 'activate_card':
             self.run_activation(self.config.kekkai_activation.activation_config)
-        elif op == 'mission_count':
-            current, _, total = self.O_CM_NUMBER.ocr(self.device.image)
-            return int(current), int(total)
-        elif op == 'select_mission':
-            self.select_mission(self.config.collective_missions.missions_config.missions_select)
-        elif op == 'detect_mission':
-            mission, self._native_mission_index = self.detect_best()
-            return {
-                'BL': 'bondling', 'FEED': 'feed', 'AW1': 'donate', 'AW2': 'donate',
-                'AW3': 'donate', 'GR1': 'donate', 'GR2': 'donate', 'GR3': 'donate',
-                'SO1': 'soul', 'SO2': 'soul',
-            }.get(mission.name, 'unknown')
-        elif op == 'complete_mission':
-            method = {'bondling': self._bondling_fairyland, 'feed': self._feed,
-                      'donate': self._donate, 'soul': self._soul}
-            method[step['kind']](self._native_mission_index)
-        elif op == 'hunt_time':
-            self.con_time = self.config.hunt.hunt_time
-            try:
-                return self.kirin_day if self.check_datetime() else None
-            except TaskEnd:
-                return None
         elif op == 'prepare_toppa':
             module = self._native_module
             self.medal_grid = module.ImageGrid([
@@ -120,17 +93,6 @@ class GuildTask(NativeTask):
         elif op == 'plan_retreat':
             self.custom_next_run(task=self.native_command, time_delta=step['days'],
                                  custom_time=self.config.demon_retreat.demon_retreat_time.custom_run_time)
-        elif op == 'init_banquet':
-            self.run_time = self.config.guild_banquet.guild_banquet_time
-            weekdays = self._native_module.WEEKDAYDICT
-            self.banquet_day_1 = self.get_key_from_value(weekdays, self.run_time.day_1.value)
-            self.banquet_day_2 = self.get_key_from_value(weekdays, self.run_time.day_2.value)
-            self.banquet_day_1_start_time = self.run_time.run_time_1
-            self.banquet_day_2_start_time = self.run_time.run_time_2
-        elif op == 'retry_banquet':
-            if self.check_runtime():
-                self.set_next_run(task=self.native_command, finish=True,
-                                  target=datetime.now() + timedelta(minutes=5))
         elif op in ('plan_monitor', 'read_notice', 'trigger_notice'):
             return self._native_monitor(step)
         elif op == 'dokan':
@@ -184,9 +146,7 @@ class GuildTask(NativeTask):
             self._native_keyword_map = self.build_keyword_map()
         if op == 'read_notice':
             keywords = list(self._native_keyword_map)
-            if config.guild_activity_monitor_combat_time.use_ocr:
-                return 0, self.get_notification_info_ocr(keywords)
-            return self.get_notification_info(keywords)
+            return 0, self.get_notification_info_ocr(keywords)
         keyword = step['keyword']
         try:
             self.trigger_activity_task(keyword, self._native_keyword_map[keyword])

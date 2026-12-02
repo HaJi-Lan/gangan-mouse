@@ -16,16 +16,6 @@ class InferenceEngine(str, Enum):
     TENSORRT = 'TensorRT'
 
 
-class ScreenshotMethod(str, Enum):
-    WINDOW_BACKGROUND = 'window_background'
-    NEMU_IPC = 'nemu_ipc'
-
-
-class ControlMethod(str, Enum):
-    MINITOUCH = 'minitouch'
-    WINDOW_MESSAGE = 'window_message'
-
-
 class HyakkiyakouConfig(ConfigBase):
     hya_limit_time: Time = Field(default=Time(minute=20), description='hya_limit_time_help')
     hya_limit_count: int = Field(default=10, description='hya_limit_count_help')
@@ -65,12 +55,6 @@ class DebugConfig(ConfigBase):
     hya_save_result: bool = Field(default=False, description='hya_save_result_help')
     # 单独的设定截屏间隔, 单位ms
     hya_interval: float = Field(default=300, description='hya_interval_help')
-    # 单独的截屏设置
-    hya_screenshot_method: ScreenshotMethod = Field(default=ScreenshotMethod.WINDOW_BACKGROUND,
-                                                    description='hya_screenshot')
-    # 单独的点击
-    hya_control_method: ControlMethod = Field(default=ControlMethod.WINDOW_MESSAGE,
-                                              description='hya_control_method')
 
     hide_fields = dynamic_hide('continuous_learning')
 

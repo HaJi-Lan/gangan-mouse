@@ -3,9 +3,16 @@
   <div class="tool-content tool-content-right" id="rightContent">
     <aside class="stack stack-right" id="rightStack">
       <section class="panel panel-top panel-scroll-box" id="ruleSourcePanel">
-        <h2>文件</h2>
+        <h2>任务素材</h2>
         <div class="panel-scroll-body">
           <div id="dirSelectors" class="dir-selectors breadcrumb"></div>
+
+          <div id="assetSummary" class="asset-summary hidden" aria-live="polite">
+            <p id="assetTitle" class="asset-title"></p>
+            <code id="currentDir" class="asset-path"></code>
+            <p id="assetDetails" class="asset-details"></p>
+            <ul id="assetExamples" class="asset-examples hidden"></ul>
+          </div>
 
           <div class="row">
             <input id="newJsonName" type="text" placeholder="输入新 JSON 名称" />
@@ -21,8 +28,10 @@
         <h2>规则</h2>
         <div class="rule-editor-scroll">
           <label>规则类型
-            <select id="ruleType"></select>
+            <select id="ruleType" aria-describedby="ruleTypeHelp ruleTypeLockTip"></select>
           </label>
+          <p id="ruleTypeHelp" class="rule-type-help"></p>
+          <p id="ruleTypeLockTip" class="rule-type-help hidden">已有规则的文件沿用其规则类型。</p>
 
           <div id="listMetaBox" class="block hidden">
             <div id="listMetaFields" class="form-grid"></div>
@@ -34,7 +43,7 @@
             <button id="refreshRulesBtn" type="button">刷新</button>
           </div>
           <div id="ruleSearchBox" class="rule-search-box hidden">
-            <input id="ruleSearchInput" type="text" placeholder="按 itemName 搜索规则项" autocomplete="off" />
+            <input id="ruleSearchInput" type="text" placeholder="搜索规则名、说明、图片名或关键词" aria-label="搜索规则项" autocomplete="off" />
           </div>
           <div id="ruleList" class="rule-list"></div>
 
@@ -54,7 +63,7 @@
     </aside>
   </div>
   <div class="icon-rail icon-rail-right" id="rightRail">
-    <button type="button" class="rail-btn" data-window="right" data-panel-id="ruleSourcePanel" title="文件">文件</button>
+    <button type="button" class="rail-btn" data-window="right" data-panel-id="ruleSourcePanel" title="任务素材">素材</button>
     <button type="button" class="rail-btn" data-window="right" data-panel-id="ruleEditorPanel" title="规则">规则</button>
   </div>
 </aside>

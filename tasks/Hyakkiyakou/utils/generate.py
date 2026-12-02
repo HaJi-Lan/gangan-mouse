@@ -7,16 +7,14 @@ from random import randint
 from pathlib import Path
 from cached_property import cached_property
 
-from module.daemon.benchmark import Benchmark
 from module.atom.swipe import RuleSwipe
 from module.atom.image import RuleImage
 from module.logger import logger
 
-from tasks.Script.config_device import ScreenshotMethod, ControlMethod
 from tasks.Hyakkiyakou.assets import HyakkiyakouAssets
 
 
-class ScriptTask(Benchmark, HyakkiyakouAssets):
+class ScriptTask(HyakkiyakouAssets):
     Left_Swipe = RuleSwipe(roi_front=(122, 155, 480, 426),
                            roi_back=(667, 147, 461, 427),
                            mode="default",
@@ -24,7 +22,6 @@ class ScriptTask(Benchmark, HyakkiyakouAssets):
     hero_name = ''
 
     def run_simple(self, hero_name: str='test'):
-        self.screenshot_benchmark()
         ScriptTask.hero_name = hero_name
         self.add_one_video(hero_name, index=0)
 
@@ -34,7 +31,6 @@ class ScriptTask(Benchmark, HyakkiyakouAssets):
         :return:
         """
         ScriptTask.hero_name = hero_name
-        self.screenshot_benchmark()
         self.record_one(self.I_TPAGE_1, self.I_TCHECK_1, hero_name, index=1)
         self.record_one(self.I_TPAGE_2, self.I_TCHECK_2, hero_name, index=2)
         self.record_one(self.I_TPAGE_3, self.I_TCHECK_3, hero_name, index=3)
@@ -43,11 +39,6 @@ class ScriptTask(Benchmark, HyakkiyakouAssets):
         self.record_one(self.I_TPAGE_5, self.I_TCHECK_5, hero_name, index=5)
 
         self.back_one()
-
-    def screenshot_benchmark(self):
-        self.config.model.script.device.screenshot_method = ScreenshotMethod.WINDOW_BACKGROUND
-        # self.config.model.script.device.control_method = ControlMethod.WINDOW_MESSAGE
-        self.benchmark([ScreenshotMethod.WINDOW_BACKGROUND])
 
     @classmethod
     def video(cls, name: str = 'test'):

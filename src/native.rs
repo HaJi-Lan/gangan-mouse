@@ -2,13 +2,17 @@
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
 mod ocr;
-mod nemu;
 mod ctc;
 mod vision;
 mod preprocess;
-mod png;
 mod scheduler;
 mod config_file;
+#[cfg(windows)]
+mod wgc;
+#[cfg(windows)]
+mod gdi;
+#[cfg(windows)]
+mod shared_frame;
 
 #[cfg(windows)]
 fn protocol_output() -> Result<Box<dyn Write>,String> {
@@ -44,7 +48,6 @@ pub fn serve() -> Result<(), String> {
     let mut output = protocol_output()?;
     let mut line = String::new();
     let mut ocr = ocr::OcrEngine::default();
-    let mut nemu = nemu::Nemu::default();
     let mut matcher = vision::Matcher::default();
     loop {
         line.clear();
@@ -54,7 +57,7 @@ pub fn serve() -> Result<(), String> {
         if len > 64*1024*1024 { return Err("request too large".into()); }
         let mut data = vec![0; len];
         input.read_exact(&mut data).map_err(|e| e.to_string())?;
-        let (mut reply, bytes) = match execute(&request, &data, &mut ocr, &mut nemu, &mut matcher) {
+        let (mut reply, bytes) = match execute(&request, &data, &mut ocr, &mut matcher) {
             Ok((reply, bytes)) => (reply, bytes),
             Err(error) => (json!({"ok":false,"error":error}), Vec::new()),
         };
@@ -64,9 +67,9 @@ pub fn serve() -> Result<(), String> {
     }
 }
 
-fn execute(r: &Value, data: &[u8], ocr: &mut ocr::OcrEngine, nemu: &mut nemu::Nemu, matcher: &mut vision::Matcher) -> Result<(Value, Vec<u8>), String> {
+fn execute(r: &Value, data: &[u8], ocr: &mut ocr::OcrEngine, matcher: &mut vision::Matcher) -> Result<(Value, Vec<u8>), String> {
     match r["command"].as_str().unwrap_or("") {
-        "ping" => Ok((json!({"ok":true,"protocol":1,"features":["schedule","adb_capture_rgb","task_worker","sougenbi","goryou_realm","moon_sea","orochi","dungeons","farming","exploration","realm_raid","scrolls","guild","activities","config_file"]}), vec![])),
+        "ping" => Ok((json!({"ok":true,"protocol":1,"features":["schedule","task_worker","sougenbi","goryou_realm","moon_sea","orochi","dungeons","farming","exploration","realm_raid","scrolls","guild","activities","config_file","shared_frame","desktop_input"]}), vec![])),
         "config_read" | "config_write" => config_file::execute(r, data),
         "schedule" => Ok((scheduler::schedule(serde_json::from_value(r.clone()).map_err(|err| err.to_string())?), vec![])),
         "ctc_decode" => Ok((json!({"ok":true,"results":ctc::decode(r,data)?}),vec![])),
@@ -111,15 +114,13 @@ fn execute(r: &Value, data: &[u8], ocr: &mut ocr::OcrEngine, nemu: &mut nemu::Ne
             let scores=matcher.map(source,template,if masked {Some(&data[n+tn..])} else {None})?;
             Ok((json!({"ok":true,"width":w-tw+1,"height":h-th+1}),scores.iter().flat_map(|s|s.to_le_bytes()).collect()))
         }
-        "nemu_capture" => {
-            let folder=r["folder"].as_str().ok_or("missing MuMu folder")?;
-            let instance=i32::try_from(number(r,"instance")?).map_err(|_|"invalid MuMu instance")?;
-            let display=i32::try_from(number(r,"display")?).map_err(|_|"invalid MuMu display")?;
-            let (w,h,bytes)=nemu.capture(folder,instance,display)?;
-            Ok((json!({"ok":true,"width":w,"height":h}),bytes))
-        }
         "desktop_press" => {
             desktop_press(number(r,"hwnd")?,number(r,"x")?,number(r,"y")?,r["seconds"].as_f64().ok_or("missing press duration")?)?;
+            Ok((json!({"ok":true}),vec![]))
+        }
+        #[cfg(windows)]
+        "desktop_input" => {
+            desktop_input(r)?;
             Ok((json!({"ok":true}),vec![]))
         }
         "ocr_infer" => {
@@ -139,29 +140,44 @@ fn execute(r: &Value, data: &[u8], ocr: &mut ocr::OcrEngine, nemu: &mut nemu::Ne
         }
         "capture" => {
             let (w,h) = (number(r,"width")?,number(r,"height")?);
-            image_len(w,h)?;
-            let bytes = capture(number(r,"hwnd")?,w,h,r["client"].as_bool().unwrap_or(false))?;
-            Ok((json!({"ok":true,"width":w,"height":h}), bytes))
-        }
-        "adb" => {
-            let executable = r["executable"].as_str().ok_or("missing adb executable")?;
-            let serial = r["serial"].as_str().filter(|s| !s.is_empty()).ok_or("missing adb serial")?;
-            let mut command = std::process::Command::new(executable);
-            crate::runtime::hide(&mut command).arg("-s").arg(serial);
-            let action = r["action"].as_str().unwrap_or("");
-            match action {
-                "capture" | "capture_rgb" => { command.args(["exec-out","screencap","-p"]); }
-                "tap" => { command.args(["shell","input","tap"]).arg(number(r,"x")?.to_string()).arg(number(r,"y")?.to_string()); }
-                "swipe" => { command.args(["shell","input","swipe"]); for key in ["x","y","end_x","end_y","duration_ms"] { command.arg(number(r,key)?.to_string()); } }
-                _ => return Err("unsupported adb action".into()),
+            let len = image_len(w,h)?;
+            let hwnd = number(r,"hwnd")?;
+            #[cfg(windows)]
+            check_window_owner(hwnd, r["pid"].as_u64())?;
+            let client = r["client"].as_bool().unwrap_or(false);
+            let backend = r["backend"].as_str().unwrap_or("auto");
+            if !matches!(backend, "auto" | "gdi" | "wgc") {
+                return Err("invalid capture backend".into());
             }
-            let result = adb_output(&mut command)?;
-            if !result.status.success() { return Err(format!("ADB exited with {}: {}",result.status,String::from_utf8_lossy(&result.stderr))); }
-            if action == "capture_rgb" {
-                let (width, height, rgb) = png::decode_rgb(&result.stdout)?;
-                return Ok((json!({"ok":true,"width":width,"height":height}), rgb));
+            #[cfg(windows)]
+            if client && backend != "gdi" {
+                match wgc::capture(hwnd, (w, h)) {
+                    Ok(Some(bytes)) => {
+                        check_window_owner(hwnd, r["pid"].as_u64())?;
+                        if let Some(name) = r["shared_frame"].as_str() {
+                            shared_frame::write(name, len, |out| { out.copy_from_slice(&bytes); Ok(()) })?;
+                            return Ok((json!({"ok":true,"width":w,"height":h,"backend":"wgc","shared_bytes":len}), vec![]));
+                        }
+                        return Ok((json!({"ok":true,"width":w,"height":h,"backend":"wgc"}), bytes));
+                    }
+                    Ok(None) if backend == "wgc" => return Err("no new WGC frame".into()),
+                    Err(error) if backend == "wgc" => return Err(error),
+                    _ => {}
+                }
             }
-            Ok((json!({"ok":true}), result.stdout))
+            if backend == "wgc" {
+                return Err("WGC client capture unavailable".into());
+            }
+            #[cfg(windows)]
+            if let Some(name) = r["shared_frame"].as_str() {
+                shared_frame::write(name, len, |out| gdi::capture(hwnd, (w,h), (w,h), client, out))?;
+                check_window_owner(hwnd, r["pid"].as_u64())?;
+                return Ok((json!({"ok":true,"width":w,"height":h,"backend":"gdi","shared_bytes":len}), vec![]));
+            }
+            let bytes = capture(hwnd,w,h,client)?;
+            #[cfg(windows)]
+            check_window_owner(hwnd, r["pid"].as_u64())?;
+            Ok((json!({"ok":true,"width":w,"height":h,"backend":"gdi"}), bytes))
         }
         _ => Err("unsupported native command".into()),
     }
@@ -189,23 +205,78 @@ fn desktop_press(hwnd:usize,x:usize,y:usize,seconds:f64)->Result<(),String> {
 #[cfg(not(windows))]
 fn desktop_press(_:usize,_:usize,_:usize,_:f64)->Result<(),String> {Err("Windows control unavailable".into())}
 
-fn adb_output(command: &mut std::process::Command) -> Result<std::process::Output,String> {
-    use std::{process::Stdio,thread,time::{Duration,Instant}};
-    let mut child=command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e|e.to_string())?;
-    let mut stdout=child.stdout.take().unwrap(); let mut stderr=child.stderr.take().unwrap();
-    let out=thread::spawn(move || {let mut data=Vec::new(); stdout.read_to_end(&mut data).map(|_|data)});
-    let err=thread::spawn(move || {let mut data=Vec::new(); stderr.read_to_end(&mut data).map(|_|data)});
-    let deadline=Instant::now()+Duration::from_secs(20);
-    let status=loop {
-        match child.try_wait() {
-            Ok(Some(status))=>break Ok(status),
-            Ok(None) if Instant::now()<deadline=>thread::sleep(Duration::from_millis(10)),
-            result=>{let _=child.kill(); let _=child.wait(); break Err(match result {Err(e)=>e.to_string(),_=>"ADB timed out after 20s".into()});}
+#[cfg(windows)]
+fn check_window_owner(hwnd: usize, expected: Option<u64>) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0;
+    if unsafe { GetWindowThreadProcessId(hwnd as _, &mut pid) } == 0 {
+        return Err("invalid window handle".into());
+    }
+    if expected.is_some_and(|expected| expected != u64::from(pid)) {
+        return Err("window owner changed".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn desktop_input(r: &Value) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    use std::{thread::sleep, time::Duration};
+    let handle = number(r, "hwnd")?;
+    let hwnd = handle as _;
+    let pid = r["pid"].as_u64();
+    check_window_owner(handle, pid)?;
+    let (w,h) = (number(r,"width")?,number(r,"height")?);
+    let (vw,vh) = (number(r,"virtual_width")?,number(r,"virtual_height")?);
+    if [w,h,vw,vh].contains(&0) || unsafe { IsWindow(hwnd) } == 0 {
+        return Err("invalid input window or dimensions".into());
+    }
+    let point = |v: &Value| -> Result<isize, String> {
+        let x = (v[0].as_f64().ok_or("invalid input point")? * vw as f64 / w as f64).round_ties_even();
+        let y = (v[1].as_f64().ok_or("invalid input point")? * vh as f64 / h as f64).round_ties_even();
+        if !(-32768.0..=32767.0).contains(&x) || !(-32768.0..=32767.0).contains(&y) {
+            return Err("input point out of range".into());
         }
+        Ok(((y as i16 as u16 as u32) << 16 | x as i16 as u16 as u32) as isize)
     };
-    let stdout=out.join().map_err(|_|"ADB output reader failed")?.map_err(|e|e.to_string())?;
-    let stderr=err.join().map_err(|_|"ADB error reader failed")?.map_err(|e|e.to_string())?;
-    Ok(std::process::Output {status:status?,stdout,stderr})
+    let post = |msg, flag, coord| {
+        check_window_owner(handle, pid)?;
+        if unsafe { PostMessageW(hwnd, msg, flag, coord) } != 0 { Ok(()) }
+        else { Err(std::io::Error::last_os_error().to_string()) }
+    };
+    let moves = r["moves"].as_array().ok_or("missing input moves")?;
+    let moves = moves.iter().map(point).collect::<Result<Vec<_>,_>>()?;
+    let operation = r["operation"].as_str().unwrap_or("move");
+    let mut drag = Vec::new();
+    let mut end = 0;
+    let mut hold = 0.0;
+    if matches!(operation, "press" | "drag") {
+        end = point(&r["end"])?;
+        hold = r["hold"].as_f64().ok_or("missing input hold duration")?;
+        if !(0.0..=60.0).contains(&hold) { return Err("invalid input hold duration".into()); }
+        if operation == "drag" {
+            for step in r["drag"].as_array().ok_or("missing drag steps")? {
+                let delay = step["delay"].as_f64().filter(|d| (0.0..=1.0).contains(d)).ok_or("invalid drag delay")?;
+                drag.push((point(&step["point"])?, delay));
+            }
+        }
+    } else if operation != "move" { return Err("invalid input operation".into()); }
+    for &coord in &moves { post(WM_MOUSEMOVE,0,coord)?; }
+    if operation == "move" { return Ok(()); }
+    let start = moves.last().copied().ok_or("missing input start")?;
+    post(WM_LBUTTONDOWN,1,start)?;
+    let result = (|| {
+        for (coord, delay) in drag {
+            post(WM_MOUSEMOVE,1,coord)?;
+            sleep(Duration::from_secs_f64(delay));
+        }
+        sleep(Duration::from_secs_f64(hold));
+        Ok::<(),String>(())
+    })();
+    let release = post(WM_LBUTTONUP,0,end);
+    let _ = post(WM_CAPTURECHANGED,0,0);
+    if operation == "press" { let _ = post(WM_MOUSEMOVE,0,end); }
+    result.and(release)
 }
 
 /// OpenCV TM_CCOEFF_NORMED: subtract each channel's mean independently.
@@ -236,31 +307,72 @@ pub fn match_rgb(src: &[u8], w: usize, h: usize, tpl: &[u8], tw: usize, th: usiz
 
 #[cfg(windows)]
 fn capture(hwnd: usize, w: usize, h: usize, client: bool) -> Result<Vec<u8>,String> {
-    use windows_sys::Win32::{Graphics::Gdi::*, UI::{WindowsAndMessaging::*,HiDpi::*}};
-    unsafe {
-        let hwnd = hwnd as _;
-        if IsWindow(hwnd)==0 { return Err("invalid window handle".into()); }
-        // The worker needs its own DPI context; the Python caller's is thread local.
-        let dpi = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let source = if client { GetDC(hwnd) } else { GetWindowDC(hwnd) };
-        if source.is_null() { if !dpi.is_null() { SetThreadDpiAwarenessContext(dpi); } return Err("GetDC failed".into()); }
-        let dc = CreateCompatibleDC(source);
-        let bitmap = CreateCompatibleBitmap(source,w as i32,h as i32);
-        let old = SelectObject(dc,bitmap as _);
-        let mut bgra = vec![0u8;w*h*4];
-        let mut info: BITMAPINFO = std::mem::zeroed();
-        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        info.bmiHeader.biWidth = w as i32; info.bmiHeader.biHeight = -(h as i32);
-        info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32; info.bmiHeader.biCompression = BI_RGB;
-        let copied = !dc.is_null() && !bitmap.is_null() && BitBlt(dc,0,0,w as i32,h as i32,source,0,0,SRCCOPY)!=0;
-        SelectObject(dc,old);
-        let read = copied && GetDIBits(dc,bitmap,0,h as u32,bgra.as_mut_ptr() as _,&mut info,DIB_RGB_COLORS)==h as i32;
-        DeleteObject(bitmap as _); DeleteDC(dc); ReleaseDC(hwnd,source);
-        if !dpi.is_null() { SetThreadDpiAwarenessContext(dpi); }
-        if !read { return Err("BitBlt/GetDIBits failed".into()); }
-        Ok(bgra.chunks_exact(4).flat_map(|p| [p[2],p[1],p[0]]).collect())
-    }
+    capture_pixels(hwnd, (w, h), (w, h), client)
 }
+
+#[cfg(windows)]
+pub(crate) fn capture_preview(hwnd: usize, pid: u32) -> Result<(usize, usize, Vec<u8>), String> {
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        UI::{HiDpi::*, WindowsAndMessaging::*},
+    };
+
+    let mut owner = 0;
+    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe {
+        if GetWindowThreadProcessId(hwnd as _, &mut owner) == 0 || owner != pid {
+            return Err("任务窗口已关闭，等待重新绑定…".into());
+        }
+        if IsIconic(hwnd as _) != 0 {
+            return Err("窗口已最小化，请恢复窗口".into());
+        }
+        let dpi = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let available = GetClientRect(hwnd as _, &mut rect) != 0;
+        if !dpi.is_null() {
+            SetThreadDpiAwarenessContext(dpi);
+        }
+        if !available || rect.right <= 0 || rect.bottom <= 0 {
+            return Err("任务窗口暂时没有可用画面".into());
+        }
+    }
+    let (width, height) = (rect.right as usize, rect.bottom as usize);
+    let scale = (640.0 / width as f64).min(360.0 / height as f64).min(1.0);
+    let output = (
+        ((width as f64 * scale).round() as usize).max(1),
+        ((height as f64 * scale).round() as usize).max(1),
+    );
+    let pixels = capture_pixels(hwnd, (width, height), output, true)
+        .map_err(|_| "无法读取任务窗口画面".to_owned())?;
+    if pixels.iter().all(|&channel| channel == 0) {
+        return Err("任务窗口画面为黑屏，等待恢复…".into());
+    }
+    unsafe {
+        if GetWindowThreadProcessId(hwnd as _, &mut owner) == 0 || owner != pid {
+            return Err("任务窗口已关闭，等待重新绑定…".into());
+        }
+    }
+    Ok((output.0, output.1, pixels))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn capture_preview(_: usize, _: u32) -> Result<(usize, usize, Vec<u8>), String> {
+    Err("当前平台无法预览任务窗口".into())
+}
+
+#[cfg(windows)]
+fn capture_pixels(
+    hwnd: usize, source_size: (usize, usize), size: (usize, usize), client: bool,
+) -> Result<Vec<u8>, String> {
+    let mut rgb = vec![0; image_len(size.0, size.1)?];
+    gdi::capture(hwnd, source_size, size, client, &mut rgb)?;
+    Ok(rgb)
+}
+
+pub(crate) fn release_preview_capture() {
+    #[cfg(windows)]
+    gdi::clear();
+}
+
 #[cfg(not(windows))]
 fn capture(_:usize,_:usize,_:usize,_:bool)->Result<Vec<u8>,String> { Err("Windows capture unavailable".into()) }
 
@@ -278,7 +390,7 @@ mod tests {
     fn invalid_frames_and_flat_templates_fail() {
         assert!(match_rgb(&[0;12],2,2,&[0;3],1,1).is_err());
         assert!(match_rgb(&[0;11],2,2,&[1,2,3],1,1).is_err());
-        assert!(execute(&json!({"command":"match","width":2,"height":2,"template_width":2,"template_height":2}),&[],&mut ocr::OcrEngine::default(),&mut nemu::Nemu::default(),&mut vision::Matcher::default()).is_err());
+        assert!(execute(&json!({"command":"match","width":2,"height":2,"template_width":2,"template_height":2}),&[],&mut ocr::OcrEngine::default(),&mut vision::Matcher::default()).is_err());
     }
     #[test]
     fn invalid_handle_is_an_error() {

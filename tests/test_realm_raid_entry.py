@@ -103,20 +103,12 @@ class RaidEntryTests(unittest.TestCase):
         from tasks.Exploration.base import BaseExploration
         self.assertIs(BaseExploration.battle_before, GeneralBattle.battle_before)
 
-    def test_missing_emulator_handle_has_actionable_error(self):
+    def test_desktop_capture_follows_updated_window_handle(self):
         handle = object.__new__(Handle)
-        handle.is_desktop_window = False
-        with self.assertRaisesRegex(RequestHumanTakeover, '窗口截图未绑定模拟器句柄'):
-            _ = handle.screenshot_handle_num
-
-    def test_desktop_and_bound_emulator_handle_paths_still_work(self):
-        for desktop in (False, True):
-            handle = object.__new__(Handle)
-            handle.is_desktop_window = desktop
-            handle.root_handle_num = 123
-            handle.root_node = NS(num=123, children=[])
-            handle.root_handle_title = 'test window'
-            self.assertEqual(handle.screenshot_handle_num, 123)
+        handle.root_handle_num = 123
+        self.assertEqual(handle.screenshot_handle_num, 123)
+        handle.root_handle_num = 456
+        self.assertEqual(handle.screenshot_handle_num, 456)
 
 
 class RaidBattleRecognitionTests(unittest.TestCase):

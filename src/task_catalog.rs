@@ -67,8 +67,8 @@ mod tests {
     #[test]
     fn current_scope_includes_restored_and_scroll_tasks_only_once() {
         let catalog = TaskCatalog::bundled();
-        assert_eq!(catalog.keys.len(), 30);
-        for task in ["Hunt", "RyouToppa", "GuildActivityMonitor", "HeroTest", "MemoryScrolls", "RealmRaid"] {
+        assert_eq!(catalog.keys.len(), 27);
+        for task in ["Dokan", "RyouToppa", "GuildActivityMonitor", "HeroTest", "MemoryScrolls", "RealmRaid"] {
             assert!(catalog.allows(task));
             assert!(catalog.allows(&config_key(task)));
         }
@@ -83,13 +83,15 @@ mod tests {
     fn removed_and_new_upstream_tasks_are_not_admitted() {
         let catalog = TaskCatalog::bundled();
         for task in ["DailyTrifles", "WeeklyTrifles", "FindJade", "FloatParade", "Quiz", "KittyShop",
-                "DyeTrials", "BudokaiTournament", "FutureUpstreamTask"] {
+                "DyeTrials", "BudokaiTournament", "CollectiveMissions", "Hunt", "GuildBanquet",
+                "FutureUpstreamTask"] {
             assert!(!catalog.allows(task));
+            assert!(!catalog.allows(&config_key(task)));
             let rejected = catalog.rejection(&json!({"command":"set", "task":task, "id":17})).unwrap();
             assert_eq!(rejected["id"], 17);
             assert_eq!(rejected["ok"], false);
         }
-        assert!(catalog.rejection(&json!({"command":"schema", "task":"Hunt"})).is_none());
+        assert!(catalog.rejection(&json!({"command":"schema", "task":"Dokan"})).is_none());
         assert!(catalog.rejection(&json!({"command":"stop", "config":"oas1"})).is_none());
     }
 

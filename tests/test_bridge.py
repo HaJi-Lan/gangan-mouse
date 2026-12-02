@@ -31,8 +31,11 @@ class BridgeTests(unittest.TestCase):
                     shutil.copy2(path, target)
         (cls.fixture / 'config').mkdir()
         shutil.copy2(UPSTREAM / 'deploy/template', cls.fixture / 'deploy/template')
-        shutil.copy2(UPSTREAM / 'config/template.json', cls.fixture / 'config/template.json')
-        shutil.copy2(UPSTREAM / 'config/template.json', cls.fixture / 'config/oas1.json')
+        template = UPSTREAM / 'config/template.json'
+        if not template.is_file():
+            template = ROOT / 'config/template.json'
+        shutil.copy2(template, cls.fixture / 'config/template.json')
+        shutil.copy2(template, cls.fixture / 'config/oas1.json')
         (cls.fixture / 'script.py').write_text('''
 import time
 from module.logger import logger
@@ -46,9 +49,12 @@ class Script:
         config = Config(self.config_name)
         from module.config.config_menu import ConfigMenu
         from module.config.utils import convert_to_underscore
+        assert config.script.desktop.enable
         removed = ['DailyTrifles', 'WeeklyTrifles', 'FindJade', 'FloatParade',
-                   'Quiz', 'KittyShop', 'DyeTrials', 'BudokaiTournament']
-        guild = [task for task in ConfigMenu().gui_menu_list['Guild'] if task != 'RealmRaid']
+                   'Quiz', 'KittyShop', 'DyeTrials', 'BudokaiTournament',
+                   'CollectiveMissions', 'Hunt', 'GuildBanquet']
+        guild = [task for task in ConfigMenu().gui_menu_list['Guild']
+                 if task != 'RealmRaid' and task not in removed]
         assert not config.model.hero_test.scheduler.enable
         for key in [*(convert_to_underscore(task) for task in removed + guild), 'hero_test', 'orochi']:
             object.__setattr__(getattr(config.model, key).scheduler, 'enable', True)
@@ -139,8 +145,7 @@ class Script:
         self.assertNotIn('Weekly Task', result['data']['menu'])
         self.assertEqual(set(result['data']['menu']['Guild']),
                          {'KekkaiUtilize', 'KekkaiActivation', 'RyouToppa', 'Dokan',
-                          'CollectiveMissions', 'Hunt', 'AbyssShadows', 'GuildBanquet',
-                          'DemonRetreat', 'GuildActivityMonitor'})
+                          'AbyssShadows', 'DemonRetreat', 'GuildActivityMonitor'})
         tasks = [task for category in result['data']['menu'].values() for task in category]
         for task in ('FindJade', 'FloatParade'):
             self.assertNotIn(task, tasks)
@@ -178,6 +183,9 @@ class Script:
                                      {'layer', 'skill_mode', 'limit_time', 'limit_count'})
                     self.assertEqual([field['name'] for field in result['data']['groups']['general_battle']],
                                      ['lock_team_enable', 'random_click_swipt_enable'])
+                if task == 'GuildActivityMonitor':
+                    self.assertEqual({field['name'] for field in result['data']['groups']['guild_activity']},
+                                     {'Dokan', 'AbyssShadows', 'DemonRetreat'})
 
     def test_total_scroll_duration_is_shared_and_exploration_limits_hidden(self):
         for task in ('Exploration', 'MemoryScrolls'):
@@ -222,7 +230,7 @@ class Script:
         try:
             result = self.request('hello')
             self.assertEqual(result['data']['translations']['Exploration'], '探索')
-            self.assertTrue(result['data']['translations']['serial_help'])
+            self.assertTrue(result['data']['translations']['screenshot_interval_help'])
         finally:
             if content is not None:
                 generated.write_bytes(content)
@@ -231,18 +239,20 @@ class Script:
         # Read upstream category definitions without importing the live runtime.
         import ast
         tree = ast.parse((UPSTREAM / 'module/config/config_menu.py').read_text('utf-8'))
-        removed = ['FindJade', 'FloatParade', 'Quiz', 'KittyShop', 'DyeTrials', 'BudokaiTournament']
+        removed = ['FindJade', 'FloatParade', 'Quiz', 'KittyShop', 'DyeTrials', 'BudokaiTournament',
+                   'CollectiveMissions', 'Hunt', 'GuildBanquet']
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.List):
                 for target in node.targets:
                     if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) and target.slice.value in ('Daily Task', 'Weekly Task'):
                         removed.extend(ast.literal_eval(node.value))
         removed = [task for task in removed if task != 'RealmRaid']
-        self.assertNotIn('Hunt', removed)
         for task in removed:
             with self.subTest(task=task):
                 self.assertFalse(self.request('schema', config='oas1', task=task)['ok'])
                 self.assertFalse(self.request('set', config='oas1', task=task, group='scheduler', argument='enable', value=True)['ok'])
+        self.assertFalse(self.request('set', config='oas1', task='GuildActivityMonitor',
+                                      group='guild_activity', argument='GuildBanquet', value=True)['ok'])
 
     def test_guild_task_switches_can_be_saved_and_reloaded(self):
         name = self.request('create')['data']['selected']
@@ -262,11 +272,85 @@ class Script:
                                          group='scheduler', argument='enable', value=True)['ok'])
 
     def test_create_and_save_are_isolated_and_persisted(self):
+        template_path = self.fixture / 'config/template.json'
+        template_content = template_path.read_bytes()
+        template = json.loads(template_content)
+        template['restart'].pop('scheduler')
+        template['exploration']['scheduler']['enable'] = True
+        template_content_for_create = json.dumps(template).encode('utf-8')
+        template_path.write_bytes(template_content_for_create)
+        self.addCleanup(template_path.write_bytes, template_content)
+
         name = self.request('create')['data']['selected']
-        result = self.request('set', config=name, task='Script', group='device', argument='serial', value='127.0.0.1:5557')
+        schema = self.request('schema', config=name, task='Script')
+        self.assertTrue(schema['ok'], schema)
+        self.assertTrue(schema['data']['desktop_enabled'])
+        self.assertIn('Restart', schema['data']['task_switches'])
+        self.assertFalse(any(schema['data']['task_switches'].values()))
+        self.assertEqual(template_path.read_bytes(), template_content_for_create)
+        saved = json.loads((self.fixture / f'config/{name}.json').read_text('utf-8'))
+        self.assertIs(saved['restart']['scheduler']['enable'], False)
+        self.assertIs(saved['exploration']['scheduler']['enable'], False)
+
+        result = self.request('set', config=name, task='Script', group='desktop',
+                              argument='game_path', value='C:/Games/Onmyoji')
         self.assertTrue(result['ok'], result)
         saved = json.loads((self.fixture / f'config/{name}.json').read_text('utf-8'))
-        self.assertEqual(saved['script']['device']['serial'], '127.0.0.1:5557')
+        self.assertEqual(saved['script']['desktop']['game_path'], 'C:/Games/Onmyoji')
+
+    def test_legacy_configuration_uses_desktop_settings_and_keeps_task_state(self):
+        name = 'legacy_desktop_test'
+        path = self.fixture / f'config/{name}.json'
+        path.write_text(json.dumps({
+            'script': {
+                'desktop': {'enable': False, 'window_target': 'previous target'},
+                'device': {'screenshot_method': 'nemu_ipc', 'control_method': 'minitouch'},
+                'optimization': {'close_emulator_wait_duration': '00:15:00', 'emulator_startup_lead_time': '00:03:00'},
+            },
+            'guild_activity_monitor': {
+                'guild_activity_monitor_combat_time': {'use_ocr': False, 'detection_interval': 4},
+            },
+            'hyakkiyakou': {
+                'scheduler': {'enable': True, 'priority': 3},
+                'debug_config': {'hya_screenshot_method': 'nemu_ipc', 'hya_control_method': 'minitouch'},
+            },
+        }), encoding='utf-8')
+        self.addCleanup(path.unlink)
+
+        schema = self.request('schema', config=name, task='Script')['data']
+        self.assertTrue(schema['desktop_enabled'])
+        self.assertEqual(schema['window_target'], 'previous target')
+        self.assertTrue(schema['task_switches']['Hyakkiyakou'])
+        self.assertNotIn('device', schema['groups'])
+        for task, group, field, value in (
+            ('Script', 'desktop', 'enable', False),
+            ('GuildActivityMonitor', 'guild_activity_monitor_combat_time', 'use_ocr', False),
+            ('Hyakkiyakou', 'debug_config', 'hya_control_method', 'minitouch'),
+        ):
+            schema = self.request('schema', config=name, task=task)['data']
+            fields = schema['groups'][group]
+            self.assertNotIn(field, [entry['name'] for entry in fields])
+            self.assertFalse(self.request('set', config=name, task=task, group=group, argument=field, value=value)['ok'])
+
+        result = self.request('set', config=name, task='Script', group='desktop',
+                              argument='game_path', value='C:/Games/Onmyoji')
+        self.assertTrue(result['ok'], result)
+        saved = json.loads(path.read_text('utf-8'))
+        self.assertTrue(saved['script']['desktop']['enable'])
+        self.assertEqual(saved['script']['desktop']['window_target'], 'previous target')
+        self.assertNotIn('screenshot_method', saved['script']['device'])
+        self.assertNotIn('control_method', saved['script']['device'])
+        optimization = saved['script']['optimization']
+        self.assertEqual(optimization['close_client_wait_duration'], '00:15:00')
+        self.assertEqual(optimization['client_startup_lead_time'], '00:03:00')
+        monitor = saved['guild_activity_monitor']['guild_activity_monitor_combat_time']
+        self.assertNotIn('use_ocr', monitor)
+        self.assertEqual(monitor['detection_interval'], 4)
+        hya = saved['hyakkiyakou']
+        self.assertTrue(hya['scheduler']['enable'])
+        self.assertEqual(hya['scheduler']['priority'], 3)
+        self.assertNotIn('hya_screenshot_method', hya['debug_config'])
+        self.assertNotIn('hya_control_method', hya['debug_config'])
 
     def test_collection_shares_exploration_and_raid_settings(self):
         name = self.request('create')['data']['selected']
@@ -327,6 +411,129 @@ class Script:
                 self.assertFalse(self.request('delete', config=name)['ok'])
         self.assertTrue((self.fixture / 'config/template.json').exists())
 
+    @unittest.skipUnless(sys.platform == 'win32', 'requires Win32 windows')
+    def test_desktop_window_switch_restarts_task_and_rejects_stale_target(self):
+        names = [self.request('create')['data']['selected'] for _ in range(2)]
+        first_name, other_name = names
+        for name in names:
+            self.addCleanup(self.request, 'delete', config=name)
+            enabled = self.request('schema', config=name, task='Script')
+            self.assertTrue(enabled['ok'], enabled)
+            self.assertTrue(enabled['data']['desktop_enabled'])
+
+        # SetWindowPos sends messages to the owner thread, so give the test windows a message loop.
+        code = '''
+import json
+from win32con import WS_POPUP, WS_VISIBLE
+from win32gui import CreateWindow, PumpMessages
+def window(x, width, owner=0):
+    return CreateWindow('Static', '阴阳师-网易游戏', WS_POPUP | WS_VISIBLE,
+                        x, -20000, width, width, owner, 0, 0, None)
+first = window(-20000, 100)
+second = window(-19900, 100)
+third = window(-19800, 100)
+print(json.dumps([first, second, third, window(-20000, 30, first)]), flush=True)
+PumpMessages()
+'''
+        with subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.PIPE, text=True) as client:
+            try:
+                first_hwnd, second_hwnd, third_hwnd, popup = json.loads(client.stdout.readline())
+                self.check_desktop_window_switch(first_name, other_name, first_hwnd, second_hwnd, third_hwnd, popup)
+            finally:
+                client.terminate()
+
+    def check_desktop_window_switch(self, first_name, other_name, first_hwnd, second_hwnd, third_hwnd, popup):
+        import ctypes
+        from win32con import WM_CLOSE
+        from win32gui import GetClientRect, IsWindow, PostMessage
+
+        def size(hwnd):
+            user32 = ctypes.windll.user32
+            user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+            previous = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+            try:
+                left, top, right, bottom = GetClientRect(hwnd)
+                return right - left, bottom - top
+            finally:
+                if previous:
+                    user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(previous))
+
+        result = self.request('desktop_windows', config=first_name)
+        self.assertTrue(result['ok'], result)
+        windows = {row['hwnd']: row['target'] for row in result['data']['windows']}
+        self.assertNotIn(popup, windows)
+        self.assertIn(third_hwnd, windows)
+        first, second = windows[first_hwnd], windows[second_hwnd]
+        first_original = size(first_hwnd)
+        second_original = size(second_hwnd)
+        self.assertNotEqual(first_original, (1280, 720))
+        selected = self.request('select_desktop_window', config=first_name, target=first)
+        self.assertTrue(selected['ok'], selected)
+        self.assertTrue(selected['data']['size_ready'])
+        self.assertEqual(size(first_hwnd), (1280, 720))
+        self.assertEqual(size(second_hwnd), second_original)
+        preview = self.request('preview', config=first_name, mode='idle')
+        self.assertTrue(preview['ok'], preview)
+        self.assertEqual(preview['data']['hwnd'], first_hwnd)
+        self.assertTrue(self.request('preview', mode='off')['ok'])
+        started = self.request('start', config=first_name)
+        self.assertTrue(started['ok'], started)
+        self.assertFalse(self.request('mouse_sync_begin', config=first_name, targets=[first, second])['ok'])
+        self.assertFalse(self.request('select_desktop_window', config=other_name, target=first)['ok'])
+        reselected = self.request('select_desktop_window', config=first_name, target=first)
+        self.assertTrue(reselected['ok'], reselected)
+        self.assertTrue(reselected['data']['size_ready'])
+        self.assertFalse(reselected['data']['restarted'])
+
+        switched = self.request('select_desktop_window', config=first_name, target=second)
+        self.assertTrue(switched['ok'], switched)
+        self.assertTrue(switched['data']['restarted'])
+        self.assertTrue(switched['data']['size_ready'])
+        self.assertEqual(size(second_hwnd), (1280, 720))
+        self.assertFalse(psutil.pid_exists(started['data']['pid']))
+        self.assertTrue(IsWindow(first_hwnd) and IsWindow(second_hwnd))
+        schema = self.request('schema', config=first_name, task='Script')['data']
+        self.assertEqual(schema['window_target'], second)
+        self.assertEqual(next(f['value'] for f in schema['groups']['desktop'] if f['name'] == 'profile_dir'), '')
+
+        self.assertTrue(self.request('stop', config=first_name)['ok'])
+        preview = self.request('preview', config=first_name, mode='idle')
+        self.assertTrue(preview['ok'], preview)
+        self.assertEqual(preview['data']['hwnd'], second_hwnd)
+        self.assertTrue(self.request('preview', mode='off')['ok'])
+        self.assertFalse(self.request('mouse_sync_resize', resolution=480)['ok'])
+        sync = self.request('mouse_sync_begin', config=first_name, targets=[first, second])
+        self.assertTrue(sync['ok'], sync)
+        self.addCleanup(self.request, 'mouse_sync_end')
+        self.assertFalse(self.request('start', config=first_name)['ok'])
+        self.assertFalse(self.request('start', config=other_name)['ok'])
+        self.assertFalse(self.request('select_desktop_window', config=first_name, target=first)['ok'])
+        third_original = size(third_hwnd)
+        self.assertFalse(self.request('mouse_sync_resize', resolution=1080)['ok'])
+        for resolution, expected in ((480, (854, 480)), (360, (640, 360)), (720, (1280, 720)), (480, (854, 480))):
+            resized = self.request('mouse_sync_resize', resolution=resolution)
+            self.assertTrue(resized['ok'], resized)
+            self.assertEqual(resized['data']['errors'], [])
+            self.assertEqual(size(first_hwnd), expected)
+            self.assertEqual(size(second_hwnd), expected)
+            self.assertEqual(size(third_hwnd), third_original)
+        stopped = self.request('mouse_sync_end')
+        self.assertTrue(stopped['ok'], stopped)
+        self.assertEqual(stopped['data']['errors'], [])
+        self.assertEqual(size(first_hwnd), (1280, 720))
+        self.assertEqual(size(second_hwnd), (1280, 720))
+        self.assertFalse(self.request('mouse_sync_resize', resolution=360)['ok'])
+        self.assertTrue(self.request('start', config=other_name)['ok'])
+        self.assertTrue(self.request('stop', config=other_name)['ok'])
+        PostMessage(second_hwnd, WM_CLOSE, 0, 0)
+        deadline = time.monotonic() + 5
+        while IsWindow(second_hwnd) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(IsWindow(second_hwnd))
+        self.assertFalse(self.request('start', config=first_name)['ok'])
+        self.assertFalse(self.request('select_desktop_window', config=first_name, target=second)['ok'])
+        self.assertTrue(IsWindow(first_hwnd))
+
     def test_y_delete_all_including_template_stays_empty_until_explicit_create(self):
         names = self.request('hello')['data']['configs']
         for name in names:
@@ -336,7 +543,12 @@ class Script:
         self.assertFalse(self.request('schema', config='oas1', task='Script')['ok'])
         self.assertEqual(self.request('hello')['data']['configs'], [])
         self.assertTrue(self.request('create')['ok'])
-        self.assertTrue(self.request('schema', config='oas1', task='Script')['ok'])
+        schema = self.request('schema', config='oas1', task='Script')
+        self.assertTrue(schema['ok'], schema)
+        self.assertIn('Restart', schema['data']['task_switches'])
+        self.assertFalse(any(schema['data']['task_switches'].values()))
+        saved = json.loads((self.fixture / 'config/oas1.json').read_text('utf-8'))
+        self.assertIs(saved['restart']['scheduler']['enable'], False)
         self.assertFalse((self.fixture / 'config/template.json').exists())
 
     def test_bad_request_does_not_crash_worker(self):

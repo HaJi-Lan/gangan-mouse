@@ -17,19 +17,31 @@ COLLECTION_GROUPS = {
 }
 
 
+def desktop_manages_setting(task, group, field):
+    return (task, group) == ('script', 'device') or (task, group, field) == ('script', 'desktop', 'enable')
+
+
 def install_config_models():
     import module.config.config as config_module
     if getattr(config_module.ConfigModel, '_desktop_scrolls_model', False):
         return
-    from pydantic import create_model, Field
+    from pydantic import create_model, Field, model_validator
     from tasks.Exploration.config import Exploration, Scrolls
+
+    class DesktopConfig(config_module.ConfigModel):
+        @model_validator(mode='before')
+        @classmethod
+        def use_desktop_settings(cls, data):
+            data.setdefault('script', {}).setdefault('desktop', {})['enable'] = True
+            return data
+
     scrolls = create_model('DesktopScrolls', __base__=Scrolls,
         scrolls_limit_minutes=(int, Field(default=270, ge=1, le=10080, description='scrolls_limit_minutes_help')),
         scrolls_threshold=(int, Field(default=25, ge=0, le=30, description='scrolls_threshold_help')),
         scrolls_transition_delay_enable=(bool, Field(default=False, description='scrolls_transition_delay_enable_help')))
     exploration = create_model('DesktopExploration', __base__=Exploration,
         scrolls=(scrolls, Field(default_factory=scrolls)))
-    model = create_model('DesktopConfigModel', __base__=config_module.ConfigModel,
+    model = create_model('DesktopConfigModel', __base__=DesktopConfig,
         exploration=(exploration, Field(default_factory=exploration)))
     model._desktop_scrolls_model = True
     # Keep the upstream module's ConfigModel unchanged: its type() method uses
@@ -50,13 +62,15 @@ def task_schema(config, task):
             groups.pop('scrolls', None)
     if 'scrolls' in groups:
         groups['scrolls'] = [field for field in groups['scrolls'] if field['name'] != 'scrolls_cd']
-    hidden_buff_fields = {'buff_gold_50_click', 'buff_gold_100_click',
-                          'buff_exp_50_click', 'buff_exp_100_click'}
+    hidden_fields = {'buff_gold_50_click', 'buff_gold_100_click',
+                     'buff_exp_50_click', 'buff_exp_100_click', 'window_target'}
     if task_key == 'hero_test':
-        hidden_buff_fields.update(('exp_50_buff_enable_help', 'exp_100_buff_enable_help'))
+        hidden_fields.update(('exp_50_buff_enable_help', 'exp_100_buff_enable_help'))
     # Project only the desktop fields; keep the full runtime model and saved values.
     for name in list(groups):
-        groups[name] = [field for field in groups[name] if field['name'] not in hidden_buff_fields]
+        groups[name] = [field for field in groups[name]
+                        if field['name'] not in hidden_fields
+                        and not desktop_manages_setting(task_key, name, field['name'])]
         source_group = COLLECTION_GROUPS.get(name, (task, name))[1]
         if source_group == 'exploration_config':
             groups[name] = [field for field in groups[name] if field['name'] not in ('limit_time', 'minions_cnt')]

@@ -22,7 +22,11 @@
 
     sourceDirs: [],
     sourceLeafHasDirs: false,
+    canCreateRuleFile: false,
     sourceLeafJsonFiles: [],
+    sourceFileDetails: {},
+    sourceDirectoryTitle: "",
+    sourceLocalDir: "",
     currentDirPath: "",
     jsonFileName: "",
     taskName: "",
@@ -100,12 +104,17 @@
     clearOutputBtn: document.getElementById("clearOutputBtn"),
 
     dirSelectors: document.getElementById("dirSelectors"),
+    assetSummary: document.getElementById("assetSummary"),
+    assetTitle: document.getElementById("assetTitle"),
     currentDir: document.getElementById("currentDir"),
+    assetDetails: document.getElementById("assetDetails"),
+    assetExamples: document.getElementById("assetExamples"),
     newJsonName: document.getElementById("newJsonName"),
     createJsonBtn: document.getElementById("createJsonBtn"),
     deleteJsonBtn: document.getElementById("deleteJsonBtn"),
 
     ruleType: document.getElementById("ruleType"),
+    ruleTypeHelp: document.getElementById("ruleTypeHelp"),
     ruleTypeLockTip: document.getElementById("ruleTypeLockTip"),
 
     listMetaBox: document.getElementById("listMetaBox"),
@@ -337,7 +346,8 @@
   function populateRuleTypeOptions() {
     el.ruleType.innerHTML = "";
     for (const schema of state.ruleSchemas) {
-      createOption(el.ruleType, schema.type, schema.label || schema.type);
+      const label = schema.label || schema.type;
+      createOption(el.ruleType, schema.type, schema.title ? `${schema.title} (${label})` : label);
     }
   }
 
@@ -355,6 +365,7 @@
     if (!AllowedRuleTypes.has(state.ruleType)) {
       state.ruleType = state.ruleSchemas[0] ? state.ruleSchemas[0].type : "image";
     }
+    el.ruleTypeHelp.textContent = getRuleSchema()?.help || "";
     renderDynamicFieldGroups();
   }
 
@@ -585,6 +596,7 @@
     option.value = value;
     option.textContent = label;
     select.appendChild(option);
+    return option;
   }
 
   function fillSelect(select, values, placeholder) {
@@ -1613,7 +1625,7 @@
 
     const text = document.createElement("div");
     text.className = "rule-item-text";
-    text.textContent = `${displayIndex}. ${rule.itemName || "unnamed"}`;
+    updateRuleItemText(text, rule, displayIndex);
     item.appendChild(text);
 
     item.addEventListener("click", () => {
@@ -1640,16 +1652,24 @@
     const keyword = getNormalizedRuleSearchKeyword();
     return state.rules
       .map((rule, actualIndex) => ({ rule, actualIndex }))
-      .filter(({ rule }) => {
-        if (!keyword) {
-          return true;
-        }
-        return String(rule.itemName || "").toLowerCase().includes(keyword);
-      })
+      .filter(({ rule }) => ruleMatchesSearch(rule, keyword))
       .map((entry, offset) => ({
         ...entry,
         displayIndex: offset + 1,
       }));
+  }
+
+  function ruleMatchesSearch(rule, keyword) {
+    return !keyword || [rule.itemName, rule.description, rule.imageName, rule.keyword]
+      .some((value) => String(value || "").toLowerCase().includes(keyword));
+  }
+
+  function updateRuleItemText(element, rule, displayIndex) {
+    const name = rule.itemName || "unnamed";
+    const description = String(rule.description || "").trim();
+    const hasDescription = description && !["description", "ocr-description"].includes(description.toLowerCase());
+    element.textContent = `${displayIndex}. ${name}${hasDescription ? ` · ${description}` : ""}`;
+    element.title = element.textContent;
   }
 
   function updateRuleActiveHighlight() {
@@ -1704,7 +1724,7 @@
     const text = active.querySelector(".rule-item-text");
     if (text) {
       const displayIndex = Number.parseInt(active.dataset.displayIndex || "1", 10) || 1;
-      text.textContent = `${displayIndex}. ${rule.itemName || "unnamed"}`;
+      updateRuleItemText(text, rule, displayIndex);
     }
     const thumbWrap = active.querySelector(".rule-thumb-wrap");
     const thumb = active.querySelector(".rule-thumb");
@@ -1829,7 +1849,7 @@
     }
 
     const searchKeyword = getNormalizedRuleSearchKeyword();
-    const activeStillVisible = !searchKeyword || String(rule.itemName || "").toLowerCase().includes(searchKeyword);
+    const activeStillVisible = ruleMatchesSearch(rule, searchKeyword);
     if (changedField === "itemName" && !activeStillVisible) {
       renderRuleList();
     } else {
@@ -1861,6 +1881,7 @@
   function setRuleType(nextType) {
     state.ruleType = AllowedRuleTypes.has(nextType) ? nextType : (state.ruleSchemas[0] ? state.ruleSchemas[0].type : "image");
     el.ruleType.value = state.ruleType;
+    el.ruleTypeHelp.textContent = getRuleSchema()?.help || "";
     renderDynamicFieldGroups();
     updateFieldVisibility();
   }
@@ -1887,12 +1908,49 @@
     return api(`${API_PREFIX}/api/rules/source?${query}`);
   }
 
-  function updateCurrentDirText() {
-    if (!el.currentDir) {
+  function ruleFileTypeLabel(details) {
+    if (!details) return "规则文件";
+    if (details.status === "empty") return "空规则文件";
+    if (details.status === "unreadable") return "无法读取";
+    if (details.status === "unsupported") return "非标注规则";
+    const title = getRuleSchema(details.rule_type)?.title || details.rule_type;
+    if (details.rule_type === "list") {
+      return `${title}（${details.list_type === "ocr" ? "OCR" : "图片"}）`;
+    }
+    return title;
+  }
+
+  function updateAssetSummary() {
+    const path = state.currentDirPath;
+    el.assetSummary.classList.toggle("hidden", !path);
+    if (!path) {
       return;
     }
-    const text = state.currentDirPath ? state.currentDirPath : "";
-    el.currentDir.textContent = text;
+    const fileName = state.jsonFileName;
+    const details = Object.hasOwn(state.sourceFileDetails, fileName) ? state.sourceFileDetails[fileName] : null;
+    const pathParts = splitPath(path);
+    el.assetTitle.textContent = state.sourceDirectoryTitle || pathParts.at(-1);
+    const localDir = (state.sourceLocalDir || `tasks/${path}`)
+      .replace(/^\\\\\?\\UNC\\/i, "\\\\")
+      .replace(/^\\\\\?\\/, "");
+    const separator = localDir.includes("\\") ? "\\" : "/";
+    el.currentDir.textContent = fileName ? `${localDir}${separator}${fileName}` : localDir;
+    if (fileName) {
+      const count = details?.status === "rules" ? ` · ${details.count} 条规则` : "";
+      el.assetDetails.textContent = ruleFileTypeLabel(details) + count;
+    } else if (state.sourceLeafJsonFiles.length > 0) {
+      el.assetDetails.textContent = `${state.sourceLeafJsonFiles.length} 个 JSON 文件`;
+    } else {
+      el.assetDetails.textContent = state.sourceLeafHasDirs ? "请选择下一级目录查看素材" : "此目录没有规则 JSON";
+    }
+    const examples = details?.examples || [];
+    el.assetExamples.replaceChildren();
+    el.assetExamples.classList.toggle("hidden", examples.length === 0);
+    for (const example of examples) {
+      const item = document.createElement("li");
+      item.textContent = example;
+      el.assetExamples.appendChild(item);
+    }
   }
 
   function hasLoadedRuleSource() {
@@ -1931,7 +1989,7 @@
   }
 
   function updateRuleSourceActionVisibility() {
-    const canCreate = !state.sourceLeafHasDirs && !state.jsonFileName;
+    const canCreate = state.canCreateRuleFile && !state.jsonFileName;
     const canDelete = Boolean(state.jsonFileName);
 
     el.newJsonName.classList.toggle("hidden", !canCreate);
@@ -1939,12 +1997,29 @@
     el.deleteJsonBtn.classList.toggle("hidden", !canDelete);
   }
 
-  function createBreadcrumbSelect(values, selected, placeholder) {
+  function createBreadcrumbSelect(values, selected, placeholder, describeOption, groups = []) {
     const select = document.createElement("select");
     select.className = "breadcrumb-select";
+    select.setAttribute("aria-label", placeholder);
     createOption(select, "", placeholder);
-    for (const name of values) {
-      createOption(select, name, name);
+    function appendOption(parent, name) {
+      const { label, disabled } = describeOption(name);
+      const option = createOption(parent, name, label);
+      option.disabled = Boolean(disabled);
+    }
+    if (groups.length) {
+      for (const { title, directories } of groups) {
+        const group = document.createElement("optgroup");
+        group.label = title;
+        for (const name of directories) {
+          appendOption(group, name);
+        }
+        select.appendChild(group);
+      }
+    } else {
+      for (const name of values) {
+        appendOption(select, name);
+      }
     }
     if (selected && values.includes(selected)) {
       select.value = selected;
@@ -1958,7 +2033,11 @@
 
     state.sourceDirs = [];
     state.sourceLeafHasDirs = false;
+    state.canCreateRuleFile = false;
     state.sourceLeafJsonFiles = [];
+    state.sourceFileDetails = {};
+    state.sourceDirectoryTitle = "";
+    state.sourceLocalDir = "";
     state.currentDirPath = "";
     state.jsonFileName = "";
 
@@ -1986,7 +2065,11 @@
           el.dirSelectors.appendChild(sep);
         }
 
-        const dirSelect = createBreadcrumbSelect(dirs, selectedDir, "选择目录");
+        const placeholder = depth === 0 ? "选择任务或共用素材" : "选择子目录";
+        const dirSelect = createBreadcrumbSelect(dirs, selectedDir, placeholder, (name) => {
+          const title = data.directory_titles?.[name];
+          return { label: title ? `${title} (${name})` : name };
+        }, data.directory_groups || []);
         dirSelect.dataset.depth = String(depth);
         dirSelect.addEventListener(
           "change",
@@ -2007,7 +2090,11 @@
         state.sourceDirs = preferredDirs.slice(0, depth);
         state.currentDirPath = joinPath(state.sourceDirs);
         state.sourceLeafHasDirs = dirs.length > 0 && !selectedDir;
-        state.sourceLeafJsonFiles = state.sourceLeafHasDirs ? [] : (Array.isArray(data.json_files) ? data.json_files : []);
+        state.canCreateRuleFile = Boolean(data.can_create) && (!state.sourceLeafHasDirs || data.json_files?.length > 0);
+        state.sourceLeafJsonFiles = Array.isArray(data.json_files) ? data.json_files : [];
+        state.sourceFileDetails = data.file_details || {};
+        state.sourceDirectoryTitle = data.directory_title || "";
+        state.sourceLocalDir = data.local_dir || "";
         break;
       }
 
@@ -2017,7 +2104,7 @@
       depth += 1;
     }
 
-    if (!state.sourceLeafHasDirs) {
+    if (state.currentDirPath && (!state.sourceLeafHasDirs || state.sourceLeafJsonFiles.length > 0)) {
       if (state.sourceDirs.length > 0) {
         const sep = document.createElement("span");
         sep.className = "breadcrumb-sep";
@@ -2025,7 +2112,13 @@
         el.dirSelectors.appendChild(sep);
       }
 
-      const jsonSelect = createBreadcrumbSelect(state.sourceLeafJsonFiles, preferredJson, "选择 JSON");
+      const jsonSelect = createBreadcrumbSelect(state.sourceLeafJsonFiles, preferredJson, "选择规则文件", (name) => {
+        const details = state.sourceFileDetails[name];
+        return {
+          label: `${name} · ${ruleFileTypeLabel(details)}`,
+          disabled: details?.status === "unsupported" || details?.status === "unreadable",
+        };
+      });
       if (preferredJson && state.sourceLeafJsonFiles.includes(preferredJson)) {
         state.jsonFileName = preferredJson;
         jsonSelect.value = preferredJson;
@@ -2037,20 +2130,20 @@
         "change",
         withError(async () => {
           state.jsonFileName = jsonSelect.value || "";
+          clearRuleBinding();
+          updateAssetSummary();
+          updateRuleSourceActionVisibility();
           if (!state.jsonFileName) {
-            clearRuleBinding();
-            updateRuleSourceActionVisibility();
             updateTestButtonVisibility();
             return;
           }
           await loadRulesFromSelectedFile();
-          updateRuleSourceActionVisibility();
         }),
       );
       el.dirSelectors.appendChild(jsonSelect);
     }
 
-    updateCurrentDirText();
+    updateAssetSummary();
     updateRuleSourceActionVisibility();
 
     if (autoLoad && state.jsonFileName) {
@@ -2063,8 +2156,8 @@
     if (!fileName) {
       throw new Error("请输入新 JSON 名称");
     }
-    if (state.sourceLeafHasDirs) {
-      throw new Error("当前路径下还有子目录，请继续选择到最终目录");
+    if (!state.canCreateRuleFile) {
+      throw new Error("请选择要新增规则的素材目录");
     }
 
     const res = await api(`${API_PREFIX}/api/rules/source/create`, {
@@ -2118,21 +2211,24 @@
     }
 
     const pair = resolveTaskAndJson(state.currentDirPath, state.jsonFileName);
-    const previousTaskName = state.taskName;
-    const previousJsonRelPath = state.jsonRelPath;
-    state.taskName = pair.taskName;
-    state.jsonRelPath = pair.jsonRelPath;
-    if (state.taskName !== previousTaskName || state.jsonRelPath !== previousJsonRelPath) {
-      resetRuleSearch();
-    }
-    updateRuleSearchVisibility();
+    const selectedPath = state.currentDirPath;
+    const selectedFile = state.jsonFileName;
 
     const query = new URLSearchParams({
-      task_name: state.taskName,
-      json_relpath: state.jsonRelPath,
+      task_name: pair.taskName,
+      json_relpath: pair.jsonRelPath,
     }).toString();
 
     const res = await api(`${API_PREFIX}/api/rules/load?${query}`);
+    if (selectedPath !== state.currentDirPath || selectedFile !== state.jsonFileName) {
+      return;
+    }
+    if (pair.taskName !== state.taskName || pair.jsonRelPath !== state.jsonRelPath) {
+      resetRuleSearch();
+    }
+    state.taskName = pair.taskName;
+    state.jsonRelPath = pair.jsonRelPath;
+    updateRuleSearchVisibility();
     const loadedType = res.rule_type;
     const validType = AllowedRuleTypes.has(loadedType) ? loadedType : "image";
 
@@ -2240,7 +2336,7 @@
     const assetsFile = String(result.assets_file || "").trim();
     if (ok) {
       const suffix = assetsFile ? `，已生成 ${assetsFile}` : "";
-      showMessage(`已保存规则，共 ${result.rule_count || 0} 条${suffix}`, "ok");
+      showMessage(`已保存规则，共 ${result.rule_count || 0} 条${suffix}。重启对应配置的任务后生效。`, "ok");
       return;
     }
     const targetText = assetsFile ? `，目标文件: ${assetsFile}` : "";
@@ -2498,7 +2594,7 @@
   }
 
   function setEmulatorErrorStatus(message, extra = {}) {
-    const text = String(message || extra.error || "模拟器预览出错").trim() || "模拟器预览出错";
+    const text = String(message || extra.error || "游戏窗口预览出错").trim() || "游戏窗口预览出错";
     const base = state.emulatorStatus && typeof state.emulatorStatus === "object" ? state.emulatorStatus : {};
     updateEmulatorStatusView({
       ...base,
@@ -2560,7 +2656,7 @@
           const data = JSON.parse(event.data);
           if (data.event === "error") {
             closeFrameSocket();
-            syncEmulatorStatusAfterSocketIssue(data.message || "模拟器预览出错").catch((error) => {
+            syncEmulatorStatusAfterSocketIssue(data.message || "游戏窗口预览出错").catch((error) => {
               console.error(error);
             });
           }
@@ -2580,7 +2676,7 @@
 
     socket.onerror = () => {
       closeFrameSocket();
-      syncEmulatorStatusAfterSocketIssue("模拟器预览连接异常").catch((error) => {
+      syncEmulatorStatusAfterSocketIssue("游戏窗口预览连接异常").catch((error) => {
         console.error(error);
       });
     };
@@ -2594,7 +2690,7 @@
       if (expectedClose || state.sourceMode !== "emulator" || state.sessionClosing) {
         return;
       }
-      syncEmulatorStatusAfterSocketIssue("模拟器预览连接已断开").catch((error) => {
+      syncEmulatorStatusAfterSocketIssue("游戏窗口预览连接已断开").catch((error) => {
         console.error(error);
       });
     };
@@ -2641,7 +2737,7 @@
 
     updateEmulatorStatusView(res.emulator || {});
     await refreshEmulatorStatus();
-    showMessage("模拟器会话已启动", "ok");
+    showMessage("正在连接游戏窗口", "ok");
   }
 
   async function stopEmulator() {
@@ -2654,7 +2750,7 @@
     });
     closeFrameSocket();
     updateEmulatorStatusView(res.emulator || {});
-    showMessage("模拟器会话已停止", "ok");
+    showMessage("已停止游戏窗口预览", "ok");
   }
 
   async function captureEmulatorFrame() {
@@ -2702,7 +2798,12 @@
 
   async function loadConfigs() {
     const res = await api(`${API_PREFIX}/api/configs`);
-    fillSelect(el.configName, res.configs || [], "请选择脚本配置");
+    const configs = res.configs || [];
+    fillSelect(el.configName, configs, "请选择脚本配置");
+    const selected = new URLSearchParams(window.location.search).get("config");
+    if (configs.includes(selected)) {
+      el.configName.value = selected;
+    }
   }
 
   function bindEvents() {
@@ -2827,7 +2928,7 @@
     updateRuleTypeLockView();
     updateFieldVisibility();
     updateRuleSearchVisibility();
-    setSourceMode("local");
+    setSourceMode(el.configName.value ? "emulator" : "local");
     updateRuleSourceActionVisibility();
     clearOutput();
     clearSaveStatus();
@@ -2845,6 +2946,11 @@
 
     window.addEventListener("pagehide", () => cleanup("pagehide"));
     window.addEventListener("beforeunload", () => cleanup("beforeunload"));
+    window.addEventListener("annotator-hidden", () => {
+      if (state.sourceMode === "emulator") {
+        stopEmulator().catch(console.error);
+      }
+    });
     showMessage("标注会话已就绪", "ok");
   }
 

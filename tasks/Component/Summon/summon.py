@@ -72,7 +72,7 @@ class Summon(BaseTask, SummonAssets):
             logger.warning(f'不支持的月份: {current_month}')
             return
         self.screenshot()
-        self.device.draw_adb(current_pattern)
+        self.device.draw_window_message(current_pattern)
 
 
 

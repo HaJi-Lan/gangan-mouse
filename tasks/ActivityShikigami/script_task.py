@@ -177,8 +177,6 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         # 返回庭院
         logger.hr("Exit Shikigami", 2)
         self.goto_page(game.page_main)
-        if self.conf.general_climb.active_souls_clean:
-            self.set_next_run(task='SoulsTidy', success=False, finish=False, target=datetime.now())
         self.set_next_run(task="ActivityShikigami", success=True)
         raise TaskEnd
 

@@ -135,6 +135,16 @@ def install_runtime_policy(native=None):
                     pass
 
             module.ScriptTask = DesktopHeroTest
+        elif task == 'GuildActivityMonitor':
+            class DesktopGuildActivityMonitor(module.ScriptTask):
+                def build_keyword_map(self):
+                    config = self.config.guild_activity_monitor.guild_activity
+                    activities = {'道馆': 'Dokan', '狭间': 'AbyssShadows', '退治': 'DemonRetreat'}
+                    keywords = {keyword: activity for keyword, activity in activities.items()
+                                if convert_to_underscore(activity) in allowed and getattr(config, activity)}
+                    logger.info(f'监控活动: {list(keywords)}')
+                    return keywords
+            module.ScriptTask = DesktopGuildActivityMonitor
         return module
     script_module.load_module = load_task
 

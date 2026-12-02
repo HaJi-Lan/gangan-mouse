@@ -338,25 +338,6 @@ try:
         'goto_realm', 'check_max_lv', 'harvest_card', 'run_activation', 'check_max_lv',
     ]
 
-    task = task_for('CollectiveMissions')
-    task.O_CM_NUMBER = Mock(ocr=Mock(return_value=(26, 4, 30)))
-    task.select_mission = Mock()
-    task.detect_best = Mock(return_value=(task._native_module.MC.SO2, 2))
-    task._soul = Mock()
-    task.appear = lambda rule, **_: rule == task.I_CM_SHRINE
-    run(task)
-    task._soul.assert_called_once_with(2)
-    task.set_next_run.assert_called_once_with(task='CollectiveMissions', success=True, finish=True)
-
-    task = task_for('Hunt')
-    task.check_datetime = Mock(return_value=True)
-    task.kirin_day = False
-    task.netherworld = Mock()
-    task.plan_tomorrow_hunt = Mock()
-    run(task)
-    task.netherworld.assert_called_once()
-    task.plan_tomorrow_hunt.assert_called_once()
-
     task = task_for('RyouToppa')
     task.appear = lambda rule, **options: rule is task.I_SUCCESS_PENETRATION and options['threshold'] == .8
     task.plan_tomorrow_ryoutoppa = Mock()
@@ -381,16 +362,8 @@ try:
     run(task)
     assert task.custom_next_run.call_args.kwargs['time_delta'] == 6
 
-    task = task_for('GuildBanquet')
-    task.check_runtime = Mock(return_value=True)
-    run(task)
-    assert task.set_next_run.call_args.kwargs['finish']
-    until_next = (task.set_next_run.call_args.kwargs['target'] - datetime.now()).total_seconds()
-    assert 295 < until_next <= 300
-
     task = task_for('GuildActivityMonitor')
     monitor = model.guild_activity_monitor.guild_activity_monitor_combat_time
-    monitor.use_ocr = True
     monitor.run_days = str(datetime.now().weekday() + 1)
     task.build_keyword_map = Mock(return_value={'道馆': 'Dokan'})
     task.get_notification_info_ocr = Mock(side_effect=['', '道馆'])
@@ -458,7 +431,6 @@ try:
     assert task.set_next_run.call_args.kwargs['task'] == 'FrogBoss'
 
     task = task_for('Restart')
-    task.device.is_desktop = True
     task.device.desktop_window_exists.return_value = True
     task.device.desktop_window_is_own_launch.return_value = True
     task.device.desktop_stop_client.return_value = True
@@ -474,7 +446,6 @@ try:
     task.app_handle_login.assert_called_once()
 
     task = task_for('Restart')
-    task.device.is_desktop = False
     config.pending_task = [SimpleNamespace(command='Hunt')]
     with patch('native_activities.datetime', wraps=datetime) as clock:
         clock.now.return_value = datetime(2026, 11, 25, 8, 45)

@@ -42,29 +42,6 @@ Deploy:
     # [In AidLux] Use './deploy/AidLux/{version}/requirements.txt', version is default to 0.92
     RequirementsFile: requirements.txt
 
-  Adb:
-    # Filepath of ADB executable `adb.exe`
-    # [Easy installer] Use './toolkit/Lib/site-packages/adbutils/binaries/adb.exe'
-    # [Other] Use you own latest ADB, but not the ADB in your emulator
-    AdbExecutable: ./toolkit/Lib/site-packages/adbutils/binaries/adb.exe
-    # Whether to replace ADB
-    # Chinese emulators (NoxPlayer, LDPlayer, MemuPlayer, MuMuPlayer) use their own ADB, instead of the latest.
-    # Different ADB servers will terminate each other at startup, resulting in disconnection.
-    # For compatibility, we have to replace them all.
-    # This will do:
-    #   1. Terminate current ADB server
-    #   2. Rename ADB from all emulators to *.bak and replace them by the AdbExecutable set above
-    #   3. Brute-force connect to all available emulator instances
-    # [In most cases] Use true
-    # [In few cases] Use false, if you have other programs using ADB.
-    ReplaceAdb: true
-    # Brute-force connect to all available emulator instances
-    # [In most cases] Use true
-    AutoConnect: true
-    # Re-install uiautomator2
-    # [In most cases] Use true
-    InstallUiautomator2: true
-
   Ocr:
     # Run Ocr as a service, can reduce memory usage by not import mxnet everytime you start an alas instance
 

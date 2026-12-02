@@ -18,14 +18,6 @@ pub(super) enum Step {
     HarvestGuild,
     HarvestCard,
     ActivateCard,
-    MissionCount,
-    SelectMission,
-    DetectMission,
-    CompleteMission { kind: Mission },
-    HuntTime,
-    HuntKirin,
-    HuntNetherworld,
-    PlanHunt,
     PrepareToppa,
     OpenToppa,
     PlanToppa,
@@ -46,24 +38,10 @@ pub(super) enum Step {
     FightRetreat,
     RetreatReward,
     PlanRetreat { days: u8 },
-    InitBanquet,
-    RetryBanquet,
-    FinishBanquet,
-    PlanBanquet,
     PlanMonitor { days: u8 },
     ReadNotice,
     TriggerNotice { keyword: String },
     Dokan { action: dokan::Step },
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Mission {
-    Bondling,
-    Feed,
-    Donate,
-    Soul,
-    Unknown,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -87,12 +65,9 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>, command: &str) ->
     match command {
         "KekkaiUtilize" => utilize(io),
         "KekkaiActivation" => activation(io),
-        "CollectiveMissions" => missions(io),
-        "Hunt" => hunt(io),
         "RyouToppa" => toppa(io),
         "AbyssShadows" => abyss(io),
         "DemonRetreat" => retreat(io),
-        "GuildBanquet" => banquet(io),
         "GuildActivityMonitor" => monitor(io),
         "Dokan" => dokan::run(io),
         _ => Err(format!("Unsupported guild task: {command}").into()),
@@ -156,56 +131,6 @@ fn activation<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
         step::<(), _, _>(io, Step::ReplaceTrainees)?;
     }
     goto(io, "main")
-}
-
-fn missions<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
-    goto(io, "guild")?;
-    io.ui_click("I_CM_SHRINE", "I_CM_CM", None)?;
-    io.ui_click("I_CM_CM", "I_CM_RECORDS", None)?;
-    io.screenshot()?;
-    let (current, total): (i64, i64) = step(io, Step::MissionCount)?;
-    if current == 30 && total == 30 {
-        io.log("warning", "Today's missions have been completed")?;
-        return schedule(io, false, true);
-    }
-    step::<(), _, _>(io, Step::SelectMission)?;
-    let kind = step(io, Step::DetectMission)?;
-    if !matches!(kind, Mission::Unknown) {
-        step::<(), _, _>(io, Step::CompleteMission { kind })?;
-    }
-    loop {
-        io.screenshot()?;
-        if io.appear("I_CM_SHRINE")? || io.appear("I_CHECK_MAIN")? {
-            break;
-        }
-        if !io.appear_click("I_UI_BACK_RED", Some(1.0))? {
-            io.appear_click("I_UI_BACK_YELLOW", Some(1.0))?;
-        }
-    }
-    schedule(io, true, true)
-}
-
-fn hunt<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
-    let Some(kirin) = step::<Option<bool>, _, _>(io, Step::HuntTime)? else {
-        return Ok(());
-    };
-    let (kirin_preset, netherworld_preset): (String, String) = io.call(Action::Settings)?;
-    if kirin_preset != "-1,-1" || netherworld_preset != "-1,-1" {
-        goto(io, "shikigami_records")?;
-        let preset = if kirin { kirin_preset } else { netherworld_preset };
-        if preset != "-1,-1" {
-            io.call::<()>(Action::SwitchSoul { preset })?;
-        }
-    }
-    if kirin {
-        goto(io, "hunt_kirin")?;
-        step::<(), _, _>(io, Step::HuntKirin)?;
-    } else {
-        goto(io, "hunt")?;
-        step::<(), _, _>(io, Step::HuntNetherworld)?;
-    }
-    io.call::<()>(Action::Sleep { seconds: 1.0 })?;
-    step(io, Step::PlanHunt)
 }
 
 #[derive(Deserialize)]
@@ -379,42 +304,6 @@ fn retreat<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     } else {
         schedule(io, false, true)
     }
-}
-
-fn banquet<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
-    step::<(), _, _>(io, Step::InitBanquet)?;
-    goto(io, "guild")?;
-    if !io.appear("I_FLAG")? {
-        step::<(), _, _>(io, Step::RetryBanquet)?;
-        return goto(io, "main");
-    }
-    mark(io, Some("BATTLE_STATUS_S"), false)?;
-    let mut last_check = None;
-    let mut window = Instant::now();
-    let mut renewals = 0;
-    loop {
-        io.screenshot()?;
-        if last_check.is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(10)) {
-            if !io.appear("I_FLAG")? {
-                io.log("info", "Guild banquet end")?;
-                break;
-            }
-            last_check = Some(Instant::now());
-        }
-        if window.elapsed() > Duration::from_secs(230) {
-            if renewals >= 3 {
-                io.log("info", "Guild banquet timeout")?;
-                break;
-            }
-            mark(io, Some("BATTLE_STATUS_S"), true)?;
-            window = Instant::now();
-            renewals += 1;
-        }
-    }
-    mark(io, None, true)?;
-    step::<(), _, _>(io, Step::FinishBanquet)?;
-    goto(io, "main")?;
-    step(io, Step::PlanBanquet)
 }
 
 #[derive(Deserialize)]

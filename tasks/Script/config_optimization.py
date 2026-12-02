@@ -2,7 +2,7 @@
 # @author runhey
 # github https://github.com/runhey
 from enum import Enum
-from pydantic import BaseModel, ValidationError, validator, Field
+from pydantic import AliasChoices, BaseModel, ValidationError, validator, Field
 
 from module.logger import logger
 from tasks.Component.config_base import Time
@@ -27,10 +27,14 @@ class Optimization(BaseModel):
                                                       description='when_task_queue_empty_help')
     close_game_wait_duration: Time = Field(default=Time(minute=0),
                                           description='close_game_wait_duration_help')
-    close_emulator_wait_duration: Time = Field(default=Time(minute=0),
-                                              description='close_emulator_wait_duration_help')
-    emulator_startup_lead_time: Time = Field(default=Time(minute=2),
-                                            description='emulator_startup_lead_time_help')
+    close_client_wait_duration: Time = Field(
+        default=Time(minute=0),
+        validation_alias=AliasChoices('close_client_wait_duration', 'close_emulator_wait_duration'),
+        description='close_client_wait_duration_help')
+    client_startup_lead_time: Time = Field(
+        default=Time(minute=2),
+        validation_alias=AliasChoices('client_startup_lead_time', 'emulator_startup_lead_time'),
+        description='client_startup_lead_time_help')
     schedule_rule: ScheduleRule = Field(default=ScheduleRule.FILTER, description='schedule_rule_help')
     # 排队模式：多个实例排队依次执行任务，避免同时执行造成服务器压力
     queue_mode: bool = Field(default=False, description='queue_mode_help')

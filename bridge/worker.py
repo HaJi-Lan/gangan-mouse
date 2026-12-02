@@ -12,7 +12,8 @@ import threading
 import traceback
 
 from task_policy import install_runtime_policy, task_selection
-from scrolls_cycle import install_config_models, task_schema, set_task_arg
+from scrolls_cycle import (
+    desktop_manages_setting, install_config_models, task_schema, set_task_arg)
 
 
 def run_task(root, name, emit):
@@ -30,7 +31,9 @@ def run_task(root, name, emit):
         from native_config import install_native_config
         install_native_config(native)
     Script = install_runtime_policy(native)
+    from execution_preview import install_task_preview
     script = Script(config_name=name)
+    install_task_preview(script, emit)
     class StateQueue:
         def put(self, value):
             emit(dict(event='task', config=name, data=value))
@@ -54,6 +57,10 @@ class Runtime:
         self.allowed_tasks = {convert_to_underscore(task) for tasks in self.menu.values() for task in tasks}
         self.emit = emit
         self.processes = {}
+        self.window_claims = {}
+        self.mouse_sync_targets = ()
+        self.mouse_sync_restore = False
+        self.preview_task = None
         self.annotator = None
         if serve_annotator:
             try:
@@ -96,6 +103,36 @@ class Runtime:
     def dispatch(self, request):
         command = request.get('command')
         name = request.get('config', '')
+        if self.mouse_sync_targets and command in ('start', 'set', 'select_desktop_window', 'create', 'delete'):
+            raise ValueError('请先关闭鼠标同步，再使用脚本任务或修改配置')
+        if command == 'mouse_sync_begin':
+            if self.processes:
+                raise ValueError('请先停止所有正在运行的配置')
+            config = self.config(name)
+            available = {window['target'] for window in self.desktop_windows(config)}
+            targets = request.get('targets')
+            if (not isinstance(targets, list) or len(targets) < 2
+                    or not all(isinstance(target, str) and target in available for target in targets)
+                    or len(set(targets)) != len(targets)):
+                raise ValueError('请选择至少两个有效的同步窗口')
+            if self.mouse_sync_targets:
+                raise ValueError('鼠标同步已开启')
+            self.mouse_sync_targets = tuple(targets)
+            return dict(targets=targets)
+        if command == 'mouse_sync_resize':
+            if not self.mouse_sync_targets or self.processes:
+                raise ValueError('请先开启鼠标同步并停止所有脚本任务')
+            sizes = {720: (1280, 720), 480: (854, 480), 360: (640, 360)}
+            resolution = request.get('resolution')
+            if type(resolution) is not int or resolution not in sizes:
+                raise ValueError('不支持的同步分辨率')
+            self.mouse_sync_restore = True
+            errors = self.resize_mouse_sync(sizes[resolution])
+            if resolution == 720 and not errors:
+                self.mouse_sync_restore = False
+            return dict(resolution=resolution, errors=errors)
+        if command == 'mouse_sync_end':
+            return dict(errors=self.end_mouse_sync())
         if command == 'hello':
             # Upstream ignores its generated JSON translation file. Keep the
             # shared UI text available in a fresh source clone as well.
@@ -108,32 +145,90 @@ class Runtime:
             return dict(protocol=1, configs=self.list_configs(), menu=self.menu,
                         translations=translations)
         if command in ('schema', 'set'):
+            from module.config.utils import convert_to_underscore
             task = request['task']
             self.check_task(task)
             config = self.config(name)
+            is_guild_monitor = convert_to_underscore(task) == 'guild_activity_monitor'
             if command == 'set':
+                key = tuple(map(convert_to_underscore, (task, request['group'], request['argument'])))
+                if key == ('script', 'desktop', 'window_target'):
+                    raise ValueError('请在执行面板选择桌面窗口')
+                if desktop_manages_setting(*key):
+                    raise ValueError('桌面版自动管理此设置')
+                if is_guild_monitor and request['group'] == 'guild_activity':
+                    self.check_task(request['argument'])
                 if not set_task_arg(config, task, request['group'], request['argument'], request['value']):
                     raise ValueError('上游配置模型拒绝了此修改')
-            return dict(config=name, task=task, groups=task_schema(config, task),
+            groups = task_schema(config, task)
+            if is_guild_monitor and 'guild_activity' in groups:
+                groups['guild_activity'] = [field for field in groups['guild_activity']
+                                            if convert_to_underscore(field['name']) in self.allowed_tasks]
+            desktop = config.script.desktop
+            return dict(config=name, task=task, groups=groups,
+                        desktop_enabled=desktop.enable, window_target=desktop.window_target,
                         task_switches=self.task_switches(config))
+        if command in ('desktop_windows', 'select_desktop_window'):
+            config = self.config(name)
+            if sys.platform != 'win32' or not config.script.desktop.enable:
+                raise ValueError('请先启用并保存桌面版设置')
+            if command == 'desktop_windows':
+                return dict(config=name, windows=self.desktop_windows(config))
+            return self.select_desktop_window(name, config, request.get('target'))
         if command == 'export_logs':
             self.check_name(name)
             from diagnostics import export_logs
             return export_logs(self.root, Path(__file__).resolve().parents[1], name)
+        if command == 'preview':
+            self.stop_preview()
+            mode = request['mode']
+            if mode == 'off':
+                return True
+            self.check_name(name)
+            if name not in self.list_configs():
+                raise ValueError('配置不存在')
+            if mode == 'live' and name in self.processes:
+                process, _, _ = self.processes[name]
+                process.stdin.write(f"{request['id']}\n")
+                process.stdin.flush()
+                self.preview_task = name
+            elif mode == 'idle' and name not in self.processes:
+                from execution_preview import configured_window_target
+                try:
+                    return configured_window_target(self.config(name))
+                except Exception as exc:
+                    return {'error': str(exc) or '无法读取目标窗口'}
+            else:
+                raise ValueError('配置运行状态已变化，请重新预览')
+            return True
         if command == 'create':
+            from module.config.config import ConfigModel
+
             numbers = [int(match.group(1)) for item in self.list_configs()
                        if (match := re.fullmatch(r'oas(\d+)', item))]
             name = f'oas{max(numbers, default=0) + 1}'
             config_dir = Path(self.root) / 'config'
             config_dir.mkdir(parents=True, exist_ok=True)
             template = config_dir / 'template.json'
+            defaults = ConfigModel().model_dump(mode='json')
             if template.is_file():
-                content = template.read_bytes()
+                data = json.loads(template.read_text('utf-8'))
+                script = data.setdefault('script', {})
+                script.setdefault('desktop', {})['enable'] = True
+                if 'device' in script:
+                    script['device'] = {'handle': script['device'].get('handle', '')}
+                data.get('guild_activity_monitor', {}).get('guild_activity_monitor_combat_time', {}).pop('use_ocr', None)
+                debug = data.get('hyakkiyakou', {}).get('debug_config', {})
+                debug.pop('hya_screenshot_method', None)
+                debug.pop('hya_control_method', None)
             else:
-                from module.config.config import ConfigModel
-                data = ConfigModel().model_dump(mode='json')
+                data = defaults
                 data['config_name'] = name
-                content = json.dumps(data, ensure_ascii=False, indent=2).encode('utf-8')
+            for task_name, task_defaults in defaults.items():
+                if isinstance(task_defaults, dict) and 'scheduler' in task_defaults:
+                    task = data.setdefault(task_name, {})
+                    task.setdefault('scheduler', {})['enable'] = False
+            content = json.dumps(data, ensure_ascii=False, indent=2).encode('utf-8')
             with (config_dir / f'{name}.json').open('xb') as file:
                 file.write(content)
             return dict(configs=self.list_configs(), selected=name)
@@ -151,37 +246,7 @@ class Runtime:
             source.unlink()
             return dict(configs=remaining, deleted=name)
         if command == 'start':
-            self.config(name)
-            if name in self.processes:
-                raise ValueError('该配置已在运行')
-            from module.server.setting import State
-            from native_ocr import uses_native_ocr
-            if State.deploy_config.StartOcrServer and not uses_native_ocr(State.deploy_config):
-                from module.ocr.rpc import ensure_ocr_server_started
-                if not ensure_ocr_server_started():
-                    raise RuntimeError('OCR 服务未就绪，请检查日志')
-            process = subprocess.Popen([sys.executable, '-u', str(Path(__file__).resolve()),
-                                        '--root', self.root, '--task', name],
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE, text=True, encoding='utf-8',
-                                       errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            events = queue.Queue()
-
-            def read_output(stream, protocol=False):
-                for line in stream:
-                    try:
-                        data = json.loads(line) if protocol else dict(event='log', config=name, text=line.rstrip())
-                    except ValueError:
-                        data = dict(event='log', config=name, text=line.rstrip())
-                    events.put(data)
-
-            readers = [threading.Thread(target=read_output, args=(process.stdout, True), daemon=True),
-                       threading.Thread(target=read_output, args=(process.stderr,), daemon=True)]
-            for reader in readers:
-                reader.start()
-            self.processes[name] = (process, events, readers)
-            self.emit(dict(event='state', config=name, state=1))
-            return dict(pid=process.pid)
+            return self.start(name, self.config(name))
         if command == 'stop':
             self.stop(name)
             return True
@@ -190,13 +255,136 @@ class Runtime:
             return True
         raise ValueError('未知命令: ' + str(command))
 
+    def window_owner(self, pid, name):
+        return next((owner for owner, claimed_pid in self.window_claims.items()
+                     if claimed_pid == pid and owner != name), None)
+
+    def desktop_windows(self, config):
+        from module.device.method.desktop_impl import (
+            desktop_window_identity, desktop_window_titles, list_desktop_windows)
+        windows = []
+        for window in list_desktop_windows(desktop_window_titles(config), selectable=True):
+            target = desktop_window_identity(window['hwnd'], window['pid'])
+            if target:
+                windows.append(dict(window, target=target,
+                                    owner=self.window_owner(window['pid'], config.config_name)))
+        return windows
+
+    def resize_mouse_sync(self, size):
+        from module.device.method.desktop_impl import desktop_resize_selected_window
+        from module.exception import RequestHumanTakeover
+        errors = []
+        for target in self.mouse_sync_targets:
+            hwnd = target.split(':', 1)[0]
+            try:
+                if not desktop_resize_selected_window(target, *size):
+                    errors.append(f'窗口 {hwnd} 未能调整到 {size[0]}×{size[1]}')
+            except RequestHumanTakeover as exc:
+                errors.append(f'窗口 {hwnd}：{exc}')
+        return errors
+
+    def end_mouse_sync(self):
+        try:
+            return self.resize_mouse_sync((1280, 720)) if self.mouse_sync_restore else []
+        finally:
+            self.mouse_sync_targets = ()
+            self.mouse_sync_restore = False
+
+    def select_desktop_window(self, name, config, target):
+        if not isinstance(target, str):
+            raise ValueError('请选择桌面窗口')
+        size_ready = None
+        if target:
+            window = next((window for window in self.desktop_windows(config)
+                           if window['target'] == target), None)
+            if window is None:
+                raise ValueError('所选窗口已失效，请刷新窗口列表')
+            if window['owner']:
+                raise ValueError(f"该窗口正在由配置 {window['owner']} 控制")
+            from module.device.method.desktop_impl import desktop_resize_selected_window
+            size_ready = desktop_resize_selected_window(target)
+        if target == config.script.desktop.window_target:
+            return dict(config=name, window_target=target, restarted=False, size_ready=size_ready)
+        running = name in self.processes
+        if running:
+            self.stop(name)
+            config = self.config(name)
+        # Reload after stopping so the outgoing task's last schedule writes survive.
+        config.script.desktop.window_target = target
+        config.save()
+        if running:
+            try:
+                self.start(name, config)
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise RuntimeError(f'已保存窗口选择，配置启动失败：{exc}') from exc
+        return dict(config=name, window_target=target, restarted=running, size_ready=size_ready)
+
+    def start(self, name, config):
+        if name in self.processes:
+            raise ValueError('该配置已在运行')
+        desktop = config.script.desktop
+        target = desktop.window_target if desktop.enable else ''
+        pid = None
+        if target:
+            from module.device.method.desktop_impl import desktop_selected_window
+            from module.exception import RequestHumanTakeover
+            try:
+                pid, _ = desktop_selected_window(target)
+            except RequestHumanTakeover as exc:
+                raise ValueError(str(exc)) from exc
+            if owner := self.window_owner(pid, name):
+                raise ValueError(f'该窗口正在由配置 {owner} 控制')
+        from module.server.setting import State
+        from native_ocr import uses_native_ocr
+        if State.deploy_config.StartOcrServer and not uses_native_ocr(State.deploy_config):
+            from module.ocr.rpc import ensure_ocr_server_started
+            if not ensure_ocr_server_started():
+                raise RuntimeError('OCR 服务未就绪，请检查日志')
+        process = subprocess.Popen([sys.executable, '-u', str(Path(__file__).resolve()),
+                                    '--root', self.root, '--task', name],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True, encoding='utf-8',
+                                   errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        events = queue.Queue()
+
+        def read_output(stream, protocol=False):
+            for line in stream:
+                try:
+                    data = json.loads(line) if protocol else dict(event='log', config=name, text=line.rstrip())
+                except ValueError:
+                    data = dict(event='log', config=name, text=line.rstrip())
+                events.put(data)
+
+        readers = [threading.Thread(target=read_output, args=(process.stdout, True), daemon=True),
+                   threading.Thread(target=read_output, args=(process.stderr,), daemon=True)]
+        for reader in readers:
+            reader.start()
+        self.processes[name] = (process, events, readers)
+        if pid is not None:
+            self.window_claims[name] = pid
+        self.emit(dict(event='state', config=name, state=1))
+        return dict(pid=process.pid)
+
     def check_task(self, task):
         from module.config.utils import convert_to_underscore
         if convert_to_underscore(task) not in self.allowed_tasks:
             raise ValueError('此任务已从当前版本移除')
 
+    def stop_preview(self):
+        if self.preview_task is not None:
+            item = self.processes.get(self.preview_task)
+            if item:
+                try:
+                    item[0].stdin.write('0\n')
+                    item[0].stdin.flush()
+                except OSError:
+                    pass
+            self.preview_task = None
+
     def stop(self, name):
-        item = self.processes.pop(name, None)
+        if self.preview_task == name:
+            self.preview_task = None
+        item = self.processes.get(name)
         if item:
             process, events, readers = item
             if process.poll() is None:
@@ -208,8 +396,11 @@ class Runtime:
                 process.wait(timeout=2)
             for reader in readers:
                 reader.join(timeout=1)
+            process.stdin.close()
             process.stdout.close()
             process.stderr.close()
+            del self.processes[name]
+        self.window_claims.pop(name, None)
         self.emit(dict(event='state', config=name, state=0))
 
     def poll(self):
@@ -226,6 +417,8 @@ class Runtime:
                 self.emit(dict(event='log', config=name, text=f'任务进程结束，退出码 {code}'))
 
     def close(self):
+        self.end_mouse_sync()
+        self.stop_preview()
         if self.annotator is not None:
             # The service watches this pipe and shuts down when it reaches EOF.
             self.annotator.stdin.close()
@@ -255,10 +448,12 @@ def main():
     args = parser.parse_args()
     protocol = sys.stdout
     sys.stdout = sys.stderr
+    protocol_lock = threading.Lock()
 
     def emit(value):
-        protocol.write(json.dumps(value, ensure_ascii=False, default=str) + '\n')
-        protocol.flush()
+        with protocol_lock:
+            protocol.write(json.dumps(value, ensure_ascii=False, default=str) + '\n')
+            protocol.flush()
 
     runtime = None
     try:

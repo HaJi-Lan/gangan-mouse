@@ -69,7 +69,6 @@
     "Tool": [
       "Daemon",
       "OpsiDaemon",
-      "Benchmark",
       "AzurLaneUncensored",
       "GameManager"
     ]

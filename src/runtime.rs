@@ -60,7 +60,7 @@ impl Bridge {
             .env("GANGAN_NATIVE_EXE", std::env::current_exe().map_err(|e| e.to_string())?)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if serve_annotator {
-            command.arg("--annotator");
+            command.arg("--annotator").env("GANGAN_DESKTOP_PID", std::process::id().to_string());
         }
         let mut child = command.spawn().map_err(|e| e.to_string())?;
         #[cfg(windows)]
@@ -149,7 +149,14 @@ impl Worker {
                             continue;
                         }
                         let result = bridge.as_mut().ok_or("运行环境未连接".to_string()).and_then(|b| b.send(&value));
-                        if let Err(error) = result { let _ = events_tx.send(json!({"event":"error","error":error})); }
+                        if let Err(error) = result {
+                            let event = if value["command"] == "preview" {
+                                json!({"event":"response","command":"preview","id":value["id"],"ok":false,"error":error})
+                            } else {
+                                json!({"event":"error","error":error})
+                            };
+                            let _ = events_tx.send(event);
+                        }
                     }
                     Work::Sync => {
                         bridge.take();

@@ -9,6 +9,8 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
         "image": {
             "type": "image",
             "label": "RuleImage",
+            "title": "图片匹配",
+            "help": "用截图中的小图作为模板，在搜索区域内查找按钮、图标或界面标志。换图时可在画布中裁剪模板，再测试匹配。",
             "capabilities": {
                 "supports_test": True,
                 "supports_crop": True,
@@ -47,6 +49,8 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
         "ocr": {
             "type": "ocr",
             "label": "RuleOcr",
+            "title": "文字识别",
+            "help": "读取框选区域内的文字或数字，例如剩余次数、票券和倒计时。可用截图测试识别结果。",
             "capabilities": {
                 "supports_test": True,
                 "supports_crop": False,
@@ -70,6 +74,8 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
         "click": {
             "type": "click",
             "label": "RuleClick",
+            "title": "点击区域",
+            "help": "标出脚本要点击的位置，例如确定、返回或挑战按钮。",
             "capabilities": {
                 "supports_test": False,
                 "supports_crop": False,
@@ -84,6 +90,8 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
         "swipe": {
             "type": "swipe",
             "label": "RuleSwipe",
+            "title": "滑动手势",
+            "help": "标记滑动的起点和终点，用于翻页或滚动列表。",
             "capabilities": {
                 "supports_test": False,
                 "supports_crop": False,
@@ -105,6 +113,8 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
         "long_click": {
             "type": "long_click",
             "label": "RuleLongClick",
+            "title": "长按区域",
+            "help": "标出长按位置，并设置按住的时长（毫秒）。",
             "capabilities": {
                 "supports_test": False,
                 "supports_crop": False,
@@ -128,6 +138,8 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
         "list": {
             "type": "list",
             "label": "RuleList",
+            "title": "列表识别",
+            "help": "在同一个搜索区域中查找多个选项，可用图片或 OCR 识别各项。",
             "capabilities": {
                 "supports_test": True,
                 "supports_crop": True,

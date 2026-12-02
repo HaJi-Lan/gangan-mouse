@@ -7,6 +7,7 @@ import numpy as np
 from tqdm.contrib.concurrent import process_map
 from pathlib import Path
 
+from module.config.atomicwrites import atomic_write
 from module.logger import logger
 
 MODULE_FOLDER = 'tasks'
@@ -363,7 +364,7 @@ class AssetsExtractor:
         将自身的_resule写入文件
         :return:
         """
-        with open(self.assets_file, 'w', encoding='utf-8', newline='\n') as f:
+        with atomic_write(self.assets_file, overwrite=True, encoding='utf-8', newline='\n') as f:
             f.write(self._result)
 
     def extract(self) -> str:

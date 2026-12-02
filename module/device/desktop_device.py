@@ -1,5 +1,5 @@
 # This Python file uses the following encoding: utf-8
-"""桌面客户端（script.desktop.enable）在 Device 层的生命周期策略。
+"""桌面客户端在 Device 层的生命周期策略。
 
 窗口/进程的实现细节在 module/device/method/desktop_impl.py 的 DesktopWindow，
 这里只管「什么时候把客户端拉起来、什么时候算它在运行」。
@@ -25,6 +25,9 @@ class DesktopDevice:
         文件 → 唯一窗口枚举」认领已在运行的实例——按钮手动启动的实例就是这样
         被接上的；认领不到才拉起新的。
         """
+        if self.desktop_window_target():
+            self._desktop_assert_selected_window()
+            return True
         pid = self.desktop_pid()
         if pid is not None and desktop_pid_alive(pid):
             if self.desktop_window_exists():
@@ -47,9 +50,9 @@ class DesktopDevice:
         """客户端是否掉回了未登录态。
 
         MPay 登录窗存活时游戏画面上的一切页面标志都无效，发现即复位登录标记，
-        使 app_is_running() 与任务前置检查能拦住后续流程。模拟器模式恒为 False。
+        使 app_is_running() 与任务前置检查能拦住后续流程。
         """
-        if not self.is_desktop or not self.find_desktop_login_popup():
+        if not self.find_desktop_login_popup():
             return False
         logger.warning('Desktop MPay login popup present, client is not logged in')
         self.desktop_mark_logged_out()
@@ -62,27 +65,3 @@ class DesktopDevice:
     def desktop_mark_logged_out(self) -> None:
         """标记客户端处于未登录态。"""
         self._desktop_login_done = False
-
-    def _init_desktop(self) -> None:
-        """桌面客户端模式初始化：跳过模拟器健康检查/full_recovery。"""
-        logger.info('Desktop client mode: skip emulator health check and full recovery')
-        if self.config.script.device.screenshot_method == 'auto':
-            # auto 是「自动选择」的语义，桌面模式自动落到后台截图，无需告警
-            self.config.script.device.screenshot_method = 'window_background'
-        elif self.config.script.device.screenshot_method != 'window_background':
-            logger.warning(
-                f'Desktop mode requires screenshot_method=window_background, '
-                f'current={self.config.script.device.screenshot_method}, overriding'
-            )
-            self.config.script.device.screenshot_method = 'window_background'
-        if self.config.script.device.control_method != 'window_message':
-            logger.warning(
-                f'Desktop mode requires control_method=window_message, '
-                f'current={self.config.script.device.control_method}, overriding'
-            )
-            self.config.script.device.control_method = 'window_message'
-        self.config.save()
-        self.screenshot_interval_set()
-        # 客户区校准到 1280x720 保证识别 1:1。窗口存在性已由 __init__ 的
-        # _desktop_ensure_launched 保证，运行期掉了由 Restart 负责重拉
-        self.desktop_window_set_size()

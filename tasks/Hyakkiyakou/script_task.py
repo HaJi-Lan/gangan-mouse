@@ -266,7 +266,7 @@ class ScriptTask(GameUi, HyaSlave, SwitchOnmyoji):
         if self._config.debug_config.hya_show:
             self.debugger.show_start()
         while 1:
-            self.fast_screenshot(screenshot=self._config.debug_config.hya_screenshot_method)
+            self.fast_screenshot()
             if self.appear(self.I_HEND):
                 break
             if not self.appear(self.I_CHECK_RUN):
@@ -316,7 +316,7 @@ class ScriptTask(GameUi, HyaSlave, SwitchOnmyoji):
             return
         if state[0] <= 0:
             return
-        self.fast_click(x=x, y=y, control_method=self._config.debug_config.hya_control_method)
+        self.fast_click(x=x, y=y)
 
 
 if __name__ == '__main__':

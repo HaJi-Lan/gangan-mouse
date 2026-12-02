@@ -17,7 +17,6 @@ pub(super) enum Step {
     ClimbTickets,
     ClimbPause,
     ClimbBattle,
-    TidySouls,
     EnterMeta,
     CraftMeta,
     Fatigue,
@@ -37,7 +36,7 @@ pub(super) enum Step {
     OwnWindow,
     StopApp,
     StopDesktop,
-    StartAndLogin { retryable: bool },
+    StartAndLogin,
     RestartFailed,
     PlanStamina { hour: u8, tomorrow: bool },
 }
@@ -77,7 +76,6 @@ struct ClimbSettings {
     modes: Vec<ClimbMode>,
     remaining_seconds: f64,
     random_sleep: bool,
-    tidy_souls: bool,
 }
 
 fn climb<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
@@ -97,9 +95,6 @@ fn climb<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
         cleanup?;
     }
     io.call::<()>(Action::Goto { page: "main" })?;
-    if settings.tidy_souls {
-        step::<(), _, _>(io, Step::TidySouls)?;
-    }
     io.call(Action::SetSchedule { success: true, finish: None })
 }
 
@@ -410,7 +405,6 @@ fn frog<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
 
 #[derive(Deserialize)]
 struct RestartSettings {
-    desktop: bool,
     force_restart: bool,
     harvest_stamina: bool,
     weekday: u8,
@@ -423,32 +417,27 @@ fn restart<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
         step::<(), _, _>(io, Step::DelayPending)?;
         return io.call(Action::Schedule { finish: true });
     }
-    if settings.desktop {
-        if settings.force_restart {
-            if step::<bool, _, _>(io, Step::DesktopWindow)? && !step::<bool, _, _>(io, Step::OwnWindow)?
-                && !step::<bool, _, _>(io, Step::StopDesktop)?
-            {
-                return step(io, Step::RestartFailed);
-            }
-        } else if step::<bool, _, _>(io, Step::AppRunning)? {
-            step::<(), _, _>(io, Step::StopApp)?;
-        }
-        let mut ready = false;
-        for _ in 0..3 {
-            if step::<bool, _, _>(io, Step::StartAndLogin { retryable: true })? {
-                ready = true;
-                break;
-            }
-            if !step::<bool, _, _>(io, Step::StopDesktop)? {
-                break;
-            }
-        }
-        if !ready {
+    if settings.force_restart {
+        if step::<bool, _, _>(io, Step::DesktopWindow)? && !step::<bool, _, _>(io, Step::OwnWindow)?
+            && !step::<bool, _, _>(io, Step::StopDesktop)?
+        {
             return step(io, Step::RestartFailed);
         }
-    } else {
+    } else if step::<bool, _, _>(io, Step::AppRunning)? {
         step::<(), _, _>(io, Step::StopApp)?;
-        step::<bool, _, _>(io, Step::StartAndLogin { retryable: false })?;
+    }
+    let mut ready = false;
+    for _ in 0..3 {
+        if step::<bool, _, _>(io, Step::StartAndLogin)? {
+            ready = true;
+            break;
+        }
+        if !step::<bool, _, _>(io, Step::StopDesktop)? {
+            break;
+        }
+    }
+    if !ready {
+        return step(io, Step::RestartFailed);
     }
     io.call::<()>(Action::Schedule { finish: true })?;
     if settings.harvest_stamina {

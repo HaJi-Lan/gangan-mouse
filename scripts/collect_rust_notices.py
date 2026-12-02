@@ -45,11 +45,15 @@ def collect():
             elif name == 'winapi-x86_64-pc-windows-gnu':
                 parent = next(registry.glob('*/winapi-0.3.9'))
                 files = sorted(parent.glob('LICENSE-*'))
+            elif name in ('webview2-com', 'webview2-com-sys', 'webview2-com-macros'):
+                files = [UPSTREAM / 'webview2-rs-LICENSE-MIT.txt']
         if not files:
             raise ValueError('No retained license text for ' + name + ' ' + version)
         chunks.append('\n' + '=' * 72 + '\n' + name + ' ' + version + '\n' + '\n'.join(metadata) + '\n')
         for path in files:
             chunks.append('\n--- ' + path.name + ' ---\n' + path.read_text('utf-8', errors='replace'))
+    chunks.append('\n' + '=' * 72 + '\nMicrosoft WebView2Loader.dll (SDK 1.0.2592.51)\n')
+    chunks.append((OUTPUT.parent / 'WebView2Loader.txt').read_text('utf-8'))
     chunks.append('\n' + '=' * 72 + '\nEmbedded default font licenses and upstream references\n')
     for path in sorted(UPSTREAM.glob('font-*')):
         chunks.append('\n--- ' + path.name + ' ---\n' + path.read_text('utf-8'))

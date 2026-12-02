@@ -5,8 +5,6 @@
 # ==================== Alas ====================
 
 Alas:
-  - Emulator
-  - RestartEmulator
   - Error
   - Optimization
   - DropRecord
@@ -300,8 +298,6 @@ Daemon:
   - Daemon
 OpsiDaemon:
   - OpsiDaemon
-Benchmark:
-  - Benchmark
 AzurLaneUncensored:
   - AzurLaneUncensored
 GameManager:

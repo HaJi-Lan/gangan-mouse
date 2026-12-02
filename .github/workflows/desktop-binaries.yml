@@ -60,10 +60,17 @@ jobs:
           $ErrorActionPreference = 'Stop'
           gh release view desktop-builds --json tagName 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create desktop-builds --prerelease --target $env:GITHUB_SHA --title 'Desktop update binaries' --notes 'Precompiled Windows desktop executables and exact-commit SHA-256 manifests for in-app updates. Download the V1.0 base ZIP for first-time use.'
+            gh release create desktop-builds --prerelease --target $env:GITHUB_SHA --title 'Desktop update binaries' --notes 'Precompiled Windows desktop executables and exact-commit SHA-256 manifests for in-app updates. Download the base ZIP from the latest stable release for first-time use.'
             if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare binary release.' }
           }
-          $files = @(Get-ChildItem desktop-assets -File | ForEach-Object { $_.FullName })
+          $assets = @(gh release view desktop-builds --json assets --jq '.assets[].name')
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot list binary release assets.' }
+          $artifacts = @(Get-ChildItem desktop-assets -File)
+          if ($artifacts.Count -eq 4 -and -not ($artifacts | Where-Object { $_.Name -notin $assets })) {
+            Write-Output 'This commit already has a complete set of update files.'
+            exit 0
+          }
+          $files = @($artifacts.FullName)
           gh release upload desktop-builds @files --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Cannot publish precompiled updates.' }
 

@@ -3,25 +3,15 @@
   "running_task": "",
   "script": {
     "device": {
-      "serial": "auto",
-      "handle": "",
-      "package_name": "auto",
-      "screenshot_method": "auto",
-      "control_method": "minitouch",
-      "adb_restart": false,
-      "emulatorinfo_type": "auto",
-      "emulatorinfo_name": "",
-      "emulatorinfo_path": "",
-      "emulator_window_minimize": false,
-      "run_background_only": false
+      "handle": ""
     },
     "desktop": {
-      "enable": false,
+      "enable": true,
       "game_path": "",
       "profile_dir": "",
+      "window_target": "",
       "window_pos": "",
       "window_title": "",
-      "launch_instance": false,
       "restart_when_window_exists": false
     },
     "error": {
@@ -798,7 +788,6 @@
       "enable_ap": true,
       "enable_boss": true,
       "run_sequence": "pass,boss,ap",
-      "active_souls_clean": false,
       "random_sleep": false
     },
     "switch_soul_config": {
@@ -1099,9 +1088,7 @@
       "hya_info": false,
       "continuous_learning": false,
       "hya_save_result": false,
-      "hya_interval": 300,
-      "hya_screenshot_method": "window_background",
-      "hya_control_method": "window_message"
+      "hya_interval": 300
     }
   },
   "hero_test": {

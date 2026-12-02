@@ -28,7 +28,7 @@ class ActivityTask(NativeTask):
                        for mode in climb.run_sequence_v],
                 remaining_seconds=climb.limit_time_v.total_seconds() -
                 (datetime.now() - self.start_time).total_seconds(),
-                random_sleep=climb.random_sleep, tidy_souls=climb.active_souls_clean,
+                random_sleep=climb.random_sleep,
             )
         if command == 'MetaDemon':
             config = self.config.meta_demon
@@ -42,9 +42,7 @@ class ActivityTask(NativeTask):
             return self.config.model.frog_boss.frog_boss_config.strategy_frog == self._native_module.Strategy.Oas
         if command == 'Restart':
             self._native_restart_now = datetime.now()
-            desktop = bool(self.device.is_desktop)
-            return dict(desktop=desktop,
-                        force_restart=desktop and self.config.script.desktop.restart_when_window_exists,
+            return dict(force_restart=self.config.script.desktop.restart_when_window_exists,
                         harvest_stamina=self.config.restart.harvest_config.enable_ap,
                         weekday=self._native_restart_now.weekday(), hour=self._native_restart_now.hour)
         raise ValueError(f'Unknown activity settings: {command}')
@@ -80,8 +78,6 @@ class ActivityTask(NativeTask):
             module.random_sleep(probability=0.2)
         elif op == 'climb_battle':
             return bool(self.start_battle())
-        elif op == 'tidy_souls':
-            self.set_next_run(task='SoulsTidy', success=False, finish=False, target=datetime.now())
         elif op == 'enter_meta':
             self.enter(self.I_RIGHT_ENTER)
         elif op == 'craft_meta':
@@ -137,8 +133,6 @@ class ActivityTask(NativeTask):
                 self.device.app_start()
                 self.app_handle_login()
             except (GameNotRunningError, GameStuckError, GameTooManyClickError) as error:
-                if not step['retryable']:
-                    raise
                 logger.warning(f'桌面客户端启动后仍未就绪: {error}')
                 return False
             return True

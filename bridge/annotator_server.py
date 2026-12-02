@@ -1,11 +1,12 @@
 """Serve the OAS annotator from the desktop's active runtime directory."""
 
 from contextlib import asynccontextmanager
+import os
 from pathlib import Path
 import sys
 import threading
 from starlette.datastructures import Headers
-from starlette.responses import PlainTextResponse
+from starlette.responses import PlainTextResponse, Response
 
 
 HOST = '127.0.0.1'
@@ -66,6 +67,10 @@ def main():
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[HOST])
     app.include_router(tool_app)
     app.mount('/tool/annotator/static', StaticFiles(directory=annotator_manager.static_dir() / 'static'))
+
+    @app.get('/tool/annotator/ready')
+    async def annotator_ready():
+        return Response(status_code=204, headers={'X-Gangan-Desktop-Pid': os.getenv('GANGAN_DESKTOP_PID', '')})
 
     server = uvicorn.Server(uvicorn.Config(
         app, host=HOST, port=PORT, proxy_headers=False, access_log=False, timeout_graceful_shutdown=1,

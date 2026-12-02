@@ -33,9 +33,47 @@
 
 .breadcrumb-select {
   min-width: 130px;
-  max-width: 230px;
+  max-width: 100%;
   height: 30px;
   padding: 4px 8px;
+}
+
+.asset-summary {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-main);
+  border-radius: 6px;
+  background: var(--bg-subpanel);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.asset-title {
+  margin: 0 0 4px;
+  color: var(--text-title);
+  font-weight: 600;
+}
+
+.asset-path {
+  display: block;
+  user-select: text;
+}
+
+.asset-details,
+.asset-examples {
+  margin: 5px 0 0;
+  color: var(--text-secondary);
+}
+
+.asset-examples {
+  padding-left: 1.4em;
+}
+
+.rule-type-help {
+  margin: 0 0 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .rule-editor-panel {

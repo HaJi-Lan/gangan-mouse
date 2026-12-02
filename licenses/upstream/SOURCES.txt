@@ -7,3 +7,4 @@ font-emoji-icon-font-mit-license.txt: https://github.com/emilk/egui/blob/fe368ba
 clipboard-win-LICENSE.txt: https://github.com/DoumanAsh/clipboard-win/blob/ed27008ae5d1f10cfbb266de039f0fb35fd05a56/LICENSE
 gl_generator-LICENSE.txt: https://github.com/brendanzab/gl-rs/blob/ea503e8d5fb6d73c6030e6191ce738cd3bf3433e/LICENSE
 khronos_api-LICENSE.txt: https://github.com/brendanzab/gl-rs/blob/f150967b1c44ae888e6676f93f639ebc82771bdc/LICENSE
+webview2-rs-LICENSE-MIT.txt: https://github.com/wravery/webview2-rs/blob/d3999204be85efe4c73c0406668b863b25b3946d/LICENSE

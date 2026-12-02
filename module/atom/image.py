@@ -6,6 +6,7 @@ import numpy as np
 
 from numpy import float32, int32, uint8, fromfile
 from pathlib import Path
+from time import monotonic
 
 from module.atom.RuleImageMallResourceMixin import RuleImageMallResourceMixin
 from module.base.decorator import cached_property, del_cached_property
@@ -31,10 +32,14 @@ class RuleImage(RuleImageMallResourceMixin):
         """
         self._match_init = False  # 这个是给后面的 等待图片稳定
         self._image = None  # 这个是匹配的目标
+        self._image_version = None
+        self._next_image_check = 0.0
         self._kp = None  #
         self._des = None
         self._mask_loaded = False  # 掩码懒加载标记: False=未加载, 加载后看 _mask
         self._mask = None  # 掩码图, None 表示无掩码(回退普通匹配)
+        self._mask_version = None
+        self._next_mask_check = 0.0
         self.last_score = -1.0  # 最近一次匹配的真实分数, -1 表示本次未产生分数
         self.last_scale = None  # 最近一次多尺度匹配命中的缩放倍数, 仅 Multi-scale 方法写入
         self.method = method
@@ -72,16 +77,39 @@ class RuleImage(RuleImageMallResourceMixin):
 
 
 
+    @staticmethod
+    def _file_version(path: Path):
+        try:
+            stat = path.stat()
+            return stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+        except OSError:
+            return None
+
     def load_image(self) -> None:
         """
         加载图片
         :return:
         """
-        if self._image is not None:
+        now = monotonic()
+        if self._image is not None and now < self._next_image_check:
             return
-        img = cv2.imdecode(fromfile(self.file, dtype=uint8), -1)
-        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        self._next_image_check = now + 1.0
+        path = Path(self.file)
+        version = self._file_version(path)
+        if self._image is not None and (version is None or version == self._image_version):
+            return
+        try:
+            img = cv2.imdecode(fromfile(path, dtype=uint8), cv2.IMREAD_UNCHANGED)
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        except (OSError, cv2.error):
+            if self._image is None:
+                raise
+            return
         self._image = img
+        self._image_version = version
+        self._kp = self._des = None
+        self._mask_loaded = False
+        self._match_init = False
 
         height, width, channels = self._image.shape
         if height != self.roi_front[3] or width != self.roi_front[2]:
@@ -101,8 +129,7 @@ class RuleImage(RuleImageMallResourceMixin):
         获取图片
         :return:
         """
-        if self._image is None:
-            self.load_image()
+        self.load_image()
         return self._image
 
     @cached_property
@@ -133,14 +160,16 @@ class RuleImage(RuleImageMallResourceMixin):
     def sift(self):
         return cv2.SIFT_create()
 
-    @cached_property
+    @property
     def kp(self):
+        self.load_image()
         if self._kp is None:
             self.load_kp_des()
         return self._kp
 
-    @cached_property
+    @property
     def des(self):
+        self.load_image()
         if self._des is None:
             self.load_kp_des()
         return self._des
@@ -153,20 +182,28 @@ class RuleImage(RuleImageMallResourceMixin):
         返回 None，由调用方回退到普通匹配，避免一张画错尺寸的掩码直接让规则报错。
         :return:
         """
-        if not self._mask_loaded:
+        now = monotonic()
+        if self._mask_loaded and now < self._next_mask_check:
+            return self._mask
+        self._next_mask_check = now + 1.0
+        path = Path(self.file)
+        mask_path = path.with_name(f"{path.stem}_mask{path.suffix}")
+        version = self._file_version(mask_path)
+        if not self._mask_loaded or version != self._mask_version:
             self._mask_loaded = True
-            path = Path(self.file)
-            mask_path = path.with_name(f"{path.stem}_mask{path.suffix}")
+            self._mask_version = version
+            self._mask = None
+            template_shape = self._image.shape[:2] if self._image is not None else self.image.shape[:2]
             try:
                 mask = cv2.imdecode(fromfile(str(mask_path), dtype=uint8), cv2.IMREAD_GRAYSCALE)
-            except OSError:
+            except (OSError, cv2.error):
                 mask = None
             if mask is None:
                 logger.debug(f"{self.name} template mask unavailable, fallback to plain matching: {mask_path}")
-            elif mask.shape[:2] != self.image.shape[:2]:
+            elif mask.shape[:2] != template_shape:
                 logger.error(
                     f"{self.name} template mask size mismatch "
-                    f"{mask.shape[:2]} != {self.image.shape[:2]}, fallback to plain matching"
+                    f"{mask.shape[:2]} != {template_shape}, fallback to plain matching"
                 )
             else:
                 self._mask = mask
@@ -214,8 +251,7 @@ class RuleImage(RuleImageMallResourceMixin):
         self._mask = None
         self._mask_loaded = False
         self._match_init = False
-        for cached_name in ('name', 'kp', 'des'):
-            del_cached_property(self, cached_name)
+        del_cached_property(self, 'name')
 
 
     def corp(self, image: np.array, roi: list = None) -> np.array:

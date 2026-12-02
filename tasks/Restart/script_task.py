@@ -38,27 +38,19 @@ class ScriptTask(LoginHandler):
 
     def app_start(self):
         logger.hr('App start')
-        if self.device.is_desktop:
-            self._desktop_start_and_login()
-            return
-        self.device.app_start()
-        self.app_handle_login()
-        # self.ensure_no_unfinished_campaign()
+        self._desktop_start_and_login()
 
     def app_restart(self):
         logger.hr('App restart')
-        if self.device.is_desktop:
-            if self.config.script.desktop.restart_when_window_exists:
-                self._desktop_restart_and_login()
-            else:
-                # 客户端可能刚被自动拉起并停在登录页，此时直接复用；已登录时才真正重启
-                if self.device.app_is_running():
-                    self.device.app_stop()
-                self._desktop_start_and_login()
+        if self.device.desktop_window_target():
+            self._desktop_start_and_login()
+        elif self.config.script.desktop.restart_when_window_exists:
+            self._desktop_restart_and_login()
         else:
-            self.device.app_stop()
-            self.device.app_start()
-            self.app_handle_login()
+            # 客户端可能刚被自动拉起并停在登录页，此时直接复用；已登录时才真正重启
+            if self.device.app_is_running():
+                self.device.app_stop()
+            self._desktop_start_and_login()
 
         # self.config.task_delay(server_update=True)
         self.set_next_run(task='Restart', success=True, finish=True, server=True)

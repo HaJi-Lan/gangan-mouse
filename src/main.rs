@@ -4,11 +4,16 @@ mod instance;
 mod help;
 mod editor;
 mod execution;
+mod execution_preview;
+#[cfg(windows)]
+mod annotator;
 mod ui;
 mod runtime;
 mod task_catalog;
 mod task_worker;
 mod native;
+#[cfg(windows)]
+mod mouse_sync;
 mod update;
 
 use eframe::egui;
@@ -16,6 +21,12 @@ use layout::Layout;
 use runtime::Worker;
 use serde_json::{json, Value};
 use std::{collections::{HashMap, VecDeque}, time::{Duration, Instant}};
+
+struct LogLine {
+    config: String,
+    text: String,
+    warning: bool,
+}
 
 struct Desktop {
     worker: Worker,
@@ -39,14 +50,24 @@ struct Desktop {
     editor: editor::Editor,
     pending_action: Option<String>,
     show_help: bool,
-    show_logs: bool,
+    workspace_tab: ui::WorkspaceTab,
+    enabled_tasks_only: bool,
     errors_only: bool,
     follow_logs: bool,
     icon: egui::TextureHandle,
     states: HashMap<String, i64>,
-    logs: VecDeque<(String, String)>,
+    logs: VecDeque<LogLine>,
     task_switches: HashMap<String, HashMap<String, bool>>,
     executions: HashMap<String, execution::Execution>,
+    preview: execution_preview::Preview,
+    #[cfg(windows)]
+    annotator: annotator::Annotator,
+    desktop_targets: HashMap<String, String>,
+    desktop_windows: Option<(String, Vec<ui::DesktopWindow>)>,
+    #[cfg(windows)]
+    mouse_sync: Option<mouse_sync::MouseSync>,
+    #[cfg(windows)]
+    mouse_sync_targets: std::collections::HashSet<String>,
     show_all_logs: bool,
 }
 
@@ -77,10 +98,19 @@ impl Desktop {
             error: source_error,
             configs: vec![], selected: String::new(), task: "Script".into(), menu: Value::Null,
             translations: Value::Null, groups: Value::Null, editor: editor::Editor::default(),
-            pending_action: None, show_help: true, show_logs: true, errors_only: false, follow_logs: true,
+            pending_action: None, show_help: true, workspace_tab: ui::WorkspaceTab::Settings,
+            enabled_tasks_only: false, errors_only: false, follow_logs: true,
             icon: cc.egui_ctx.load_texture("app", egui::ColorImage::from_rgba_unmultiplied([128, 128], include_bytes!("../assets/app-icon.rgba")), egui::TextureOptions::LINEAR),
             states: HashMap::new(), logs: VecDeque::new(), show_all_logs: false,
             task_switches: HashMap::new(), executions: HashMap::new(),
+            preview: execution_preview::Preview::default(),
+            #[cfg(windows)]
+            annotator: Default::default(),
+            desktop_targets: HashMap::new(), desktop_windows: None,
+            #[cfg(windows)]
+            mouse_sync: None,
+            #[cfg(windows)]
+            mouse_sync_targets: Default::default(),
         }
     }
     fn label(&self, key: &str) -> String {
@@ -92,7 +122,11 @@ impl Desktop {
         }
     }
     fn log(&mut self, config: String, text: String) {
-        self.logs.push_back((config, text));
+        let lower = text.to_lowercase();
+        let warning = lower.contains("error") || lower.contains("warning")
+            || text.contains("失败") || text.contains("异常");
+        let text = if config.is_empty() { text } else { format!("[{config}] {text}") };
+        self.logs.push_back(LogLine { config, text, warning });
         while self.logs.len() > 1500 { self.logs.pop_front(); }
     }
     fn receive(&mut self) {
@@ -101,6 +135,13 @@ impl Desktop {
             match event["event"].as_str().unwrap_or("") {
                 "ready" => {
                     self.pending_action = None;
+                    self.desktop_targets.clear();
+                    self.desktop_windows = None;
+                    #[cfg(windows)]
+                    {
+                        self.mouse_sync = None;
+                        self.mouse_sync_targets.clear();
+                    }
                     let completing_update = self.updating;
                     self.online = true;
                     self.updating = false;
@@ -123,7 +164,11 @@ impl Desktop {
                         self.states.insert(name, state);
                     }
                 }
-                "fatal" => { self.online = false; self.updating = false; self.deleting = false; self.pending_action = None; self.editor.cancel(); self.states.clear(); self.executions.clear(); self.error = Some(event["error"].as_str().unwrap_or("运行环境退出").into()); }
+                "fatal" => {
+                    #[cfg(windows)]
+                    { self.mouse_sync = None; }
+                    self.online = false; self.updating = false; self.deleting = false; self.pending_action = None; self.editor.cancel(); self.states.clear(); self.executions.clear(); self.error = Some(event["error"].as_str().unwrap_or("运行环境退出").into());
+                }
                 "error" => { self.pending_action = None; self.editor.cancel(); self.updating = false; self.error = Some(event["error"].as_str().unwrap_or("操作失败").into()); }
                 "updated" => {
                     self.states.clear(); self.executions.clear();
@@ -132,15 +177,31 @@ impl Desktop {
                     self.revision = event["data"]["after"].as_str().unwrap_or("").chars().take(8).collect();
                     self.log(String::new(), format!("更新完成：{}", event["data"]));
                 }
+                "preview_target" => self.preview.receive(&event),
                 "response" => {
+                    if event["command"] == "preview" {
+                        self.preview.receive(&event);
+                        continue;
+                    }
                     if event["ok"] == true {
                         if let (Some(config), Some(switches)) = (event["data"]["config"].as_str(), event["data"]["task_switches"].as_object()) {
                             self.task_switches.insert(config.into(), switches.iter().filter_map(|(task, value)| value.as_bool().map(|v| (task.clone(), v))).collect());
+                            if event["data"]["desktop_enabled"] == true {
+                                let target = event["data"]["window_target"].as_str().unwrap_or("");
+                                self.desktop_targets.insert(config.into(), target.into());
+                            } else {
+                                self.desktop_targets.remove(config);
+                            }
                         }
                     }
                     if self.editor.acknowledge(event["id"].as_str(), event["ok"] == true) {
                         if event["ok"] == true {
                             let data = &event["data"];
+                            if data["config"] == self.selected && data["task"] == "Script"
+                                && self.states.get(&self.selected).copied().unwrap_or(0) == 0
+                            {
+                                self.preview.reset_target();
+                            }
                             if data["config"] == self.selected && data["task"] == self.task { self.groups = data["groups"].clone(); }
                             self.message = format!("已保存 {} 项修改", self.editor.saved);
                             self.send_next_save();
@@ -155,6 +216,10 @@ impl Desktop {
                     if self.pending_action.as_deref() == event["command"].as_str() { self.pending_action = None; }
                     if event["ok"] != true {
                         if event["command"] == "delete" { self.deleting = false; }
+                        if event["command"] == "select_desktop_window" {
+                            self.preview.reset_target();
+                            self.schema();
+                        }
                         self.error = Some(event["error"].as_str().unwrap_or("操作失败").into());
                         continue;
                     }
@@ -164,7 +229,7 @@ impl Desktop {
                             self.groups = Value::Null;
                             if event["command"] == "delete" {
                                 self.deleting = false;
-                                if let Some(name) = data["deleted"].as_str() { self.states.remove(name); self.executions.remove(name); self.editor.discard(name); }
+                                if let Some(name) = data["deleted"].as_str() { self.states.remove(name); self.executions.remove(name); self.editor.discard(name); self.desktop_targets.remove(name); }
                                 self.groups = Value::Null;
                                 self.log(String::new(), format!("已删除配置 {}", data["deleted"]));
                             }
@@ -179,8 +244,58 @@ impl Desktop {
                                 self.groups = data["groups"].clone();
                             }
                         }
-                        "start" => { self.message = "配置已启动，运行情况见日志".into(); self.show_logs = true; },
+                        "start" => { self.message = "配置已启动".into(); },
                         "stop" => self.message = "配置已停止".into(),
+                        "desktop_windows" => {
+                            if let Ok(windows) = serde_json::from_value(data["windows"].clone()) {
+                                self.desktop_windows = data["config"].as_str().map(|config| (config.into(), windows));
+                            }
+                        }
+                        #[cfg(windows)]
+                        "mouse_sync_begin" => {
+                            let targets = serde_json::from_value::<Vec<String>>(data["targets"].clone());
+                            match targets.map_err(|err| err.to_string()).and_then(mouse_sync::MouseSync::start) {
+                                Ok(sync) => {
+                                    self.mouse_sync = Some(sync);
+                                    self.message = "鼠标同步已开启".into();
+                                }
+                                Err(error) => {
+                                    self.stop_mouse_sync();
+                                    self.error = Some(error);
+                                }
+                            }
+                        }
+                        #[cfg(windows)]
+                        "mouse_sync_resize" | "mouse_sync_end" => {
+                            self.worker.request(json!({"command":"desktop_windows","config":self.selected}));
+                            self.preview.reset_target();
+                            let errors: Vec<_> = data["errors"].as_array().into_iter().flatten()
+                                .filter_map(Value::as_str).collect();
+                            if !errors.is_empty() {
+                                self.error = Some(errors.join("；"));
+                            }
+                            self.message = if event["command"] == "mouse_sync_end" {
+                                "鼠标同步已关闭".into()
+                            } else if !errors.is_empty() {
+                                "部分同步窗口尺寸调整失败".into()
+                            } else {
+                                format!("同步窗口尺寸调整完成 · {}p", data["resolution"])
+                            };
+                        }
+                        "select_desktop_window" => {
+                            if let (Some(config), Some(target)) = (data["config"].as_str(), data["window_target"].as_str()) {
+                                self.desktop_targets.insert(config.into(), target.into());
+                            }
+                            self.preview.reset_target();
+                            if data["size_ready"] == false {
+                                self.error = Some("窗口客户区未能调整到 1280 × 720".into());
+                            }
+                            self.message = if data["restarted"] == true {
+                                "已切换目标，配置已重新开始调度"
+                            } else if data["size_ready"] == true {
+                                "已选择桌面窗口，客户区为 1280 × 720"
+                            } else { "已保存桌面窗口选择" }.into();
+                        }
                         "export_logs" => {
                             let path = data["path"].as_str().unwrap_or("");
                             self.message = format!("诊断日志已导出：{path}");
@@ -241,7 +356,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1160.0, 740.0]).with_min_inner_size([1050.0, 640.0])
+        viewport: egui::ViewportBuilder::default().with_inner_size([1220.0, 780.0]).with_min_inner_size([800.0, 560.0])
             .with_icon(egui::IconData { rgba: include_bytes!("../assets/app-icon.rgba").to_vec(), width: 128, height: 128 }),
         renderer: eframe::Renderer::Glow,
         ..Default::default()

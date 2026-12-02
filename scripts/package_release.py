@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = 'https://github.com/HaJi-Lan/gangan-mouse.git'
 TOOLKIT_EXCLUDES = (
     'Git', 'fluentui.dll', 'FramelessHelperCore.dll', 'FramelessHelperQuick.dll',
+    'Lib/site-packages/adbutils', 'Lib/site-packages/adbutils-*.dist-info',
+    'Lib/site-packages/uiautomator2', 'Lib/site-packages/uiautomator2-*.dist-info',
+    'Lib/site-packages/uiautomator2cache', 'Lib/site-packages/uiautomator2cache-*.dist-info',
+    'Scripts/adb.exe', 'Scripts/uiautomator2.exe',
     # Only the removed AutoCheckinBigGod task needs these packages.
     'Lib/site-packages/frida', 'Lib/site-packages/frida-*.dist-info',
     'Lib/site-packages/frida_tools', 'Lib/site-packages/frida_tools-*.dist-info',
@@ -90,6 +94,7 @@ def archive(source, output):
         assert bundle.testzip() is None
         names = set(bundle.namelist())
         for required in ('GanganMouse.exe', 'README.md', 'LICENSE', '.git/HEAD',
+                         'WebView2Loader.dll', 'licenses/WebView2Loader.txt',
                          'toolkit/python.exe', 'toolkit/Git/cmd/git.exe', 'scripts/install_prebuilt.py'):
             assert 'GanganMouse/' + required in names, required
         assert not any(name.startswith('GanganMouse/.build-tools/') for name in names)

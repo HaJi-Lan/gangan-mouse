@@ -9,6 +9,7 @@ import time
 import uuid
 import base64
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -19,9 +20,9 @@ from filelock import FileLock
 from .assets_extract import AssetsExtractor
 from .assets_test import detect_image_detail, detect_ocr_detail
 from module.config.atomicwrites import atomic_write
-from module.config.config import Config
-from module.device.device import Device
+from execution_preview import capture_device_frame, open_capture_device
 from module.logger import logger
+from task_policy import task_selection
 from .annotator_rule_schema import (
     default_list_meta,
     field_default,
@@ -47,6 +48,85 @@ SESSION_IDLE_TIMEOUT_SECONDS = 10 * 60
 SESSION_SWEEP_INTERVAL_SECONDS = 30
 EMULATOR_CAPTURE_MAX_RETRIES = 3
 EMULATOR_CAPTURE_RETRY_BACKOFF_SECONDS = 1.0
+
+# Assets used by current tasks and shared navigation outside the desktop menu.
+SHARED_ASSET_DIRECTORIES = (
+    "Component/Costume",
+    "Component/CostumeBattle",
+    "Component/CostumeBattleScene",
+    "Component/CostumeCarpBanner",
+    "Component/CostumeShikigami",
+    "Component/CostumeTheme",
+    "Component/GeneralBattle",
+    "Component/GeneralBuff",
+    "Component/GeneralInvite",
+    "Component/GeneralRoom",
+    "Component/ReplaceShikigami",
+    "Component/RightActivity",
+    "Component/SwitchAccount",
+    "Component/SwitchOnmyoji",
+    "Component/SwitchSoul",
+    "GameUi",
+    "Pets/pet",
+    "RichMan/mall/bondlings",
+    "RichMan/mall/navbar",
+    "SoulsTidy/simple",
+    "TrueOrochi/st",
+    "WeeklyTrifles/touch_fish",
+)
+
+
+def _asset_groups() -> dict[str, list[str]]:
+    titles = _asset_directory_titles()
+    groups = {
+        titles.get(category, category): [task for task in tasks if task != "MemoryScrolls"]
+        for category, tasks in task_selection().items() if tasks
+    }
+    groups["共用素材"] = list(SHARED_ASSET_DIRECTORIES)
+    return groups
+
+
+def _asset_directory_has_rules(directory: Path, scope: list[Path]) -> bool:
+    for path in scope:
+        if directory.is_relative_to(path):
+            search_dir = directory
+        elif path.is_relative_to(directory):
+            search_dir = path
+        else:
+            continue
+        if any(
+            entry.is_file() and entry.resolve().is_relative_to(TASKS_ROOT)
+            for entry in search_dir.rglob("*.json")
+        ):
+            return True
+    return False
+
+
+@lru_cache(maxsize=1)
+def _asset_directory_titles() -> dict[str, str]:
+    here = Path(__file__).resolve().parent
+    titles = json.loads((here.parent / "translations.upstream.zh-CN.json").read_text("utf-8"))
+    titles.update(json.loads((here / "asset_directories.zh-CN.json").read_text("utf-8")))
+    return titles
+
+
+def _asset_directory_title(relative_path: str) -> str:
+    titles = _asset_directory_titles()
+    if relative_path in titles:
+        return titles[relative_path]
+    variants = (
+        ("Costume/main", "庭院皮肤"),
+        ("CostumeBattle/battle", "战斗界面皮肤"),
+        ("CostumeBattleScene/bs", "战斗场景皮肤"),
+        ("CostumeCarpBanner/cb", "鲤鱼旗皮肤"),
+        ("CostumeShikigami/sk", "式神录皮肤"),
+        ("CostumeTheme/theme", "界面主题"),
+    )
+    for prefix, title in variants:
+        match = re.fullmatch(rf"Component/{prefix}(\d+)", relative_path)
+        if match:
+            return f"{title} {match[1]}"
+    return ""
 
 
 class AnnotatorError(Exception):
@@ -138,25 +218,6 @@ class EmulatorCaptureSession:
                 self.error = ""
                 self._last_error_at = 0.0
 
-    def _build_device(self, config: Config, interval: float) -> Device:
-        device = Device(config=config)
-        device.disable_stuck_detection()
-        device.screenshot_interval_set(interval)
-        logger.info(
-            f"[annotator] emulator device ready, session={self.session_id}, "
-            f"config={self.config_name}, interval={interval:.3f}"
-        )
-        return device
-
-    @staticmethod
-    def _release_device(device: Device | None) -> None:
-        if device is None:
-            return
-        try:
-            device.release_during_wait()
-        except Exception:
-            pass
-
     @staticmethod
     def _format_error_message(error: Exception) -> str:
         text = str(error).strip()
@@ -175,25 +236,24 @@ class EmulatorCaptureSession:
             self.state = "starting" if should_retry else "error"
         if should_retry:
             logger.warning(
-                f"[annotator] emulator capture retry, session={self.session_id}, config={self.config_name}, "
+                f"[annotator] desktop capture retry, session={self.session_id}, config={self.config_name}, "
                 f"stage={stage}, attempt={attempt}/{self._max_retries}, error={message}"
             )
         else:
             logger.error(
-                f"[annotator] emulator capture failed, session={self.session_id}, config={self.config_name}, "
+                f"[annotator] desktop capture failed, session={self.session_id}, config={self.config_name}, "
                 f"stage={stage}, attempt={attempt}/{self._max_retries}, error={message}"
             )
         return should_retry, attempt, message
 
     def _run(self) -> None:
-        device: Device | None = None
+        device = None
         interval = max(0.1, 1.0 / float(self.frame_rate))
         try:
-            config = Config(config_name=self.config_name)
             while not self._stop_event.is_set():
                 if device is None:
                     try:
-                        device = self._build_device(config, interval)
+                        device = open_capture_device(self.config_name)
                         with self._frame_lock:
                             self.state = "running"
                     except Exception as e:
@@ -205,9 +265,8 @@ class EmulatorCaptureSession:
                         continue
 
                 try:
-                    frame = device.screenshot()
+                    frame = capture_device_frame(device)
                 except Exception as e:
-                    self._release_device(device)
                     device = None
                     should_retry, attempt, _ = self._mark_capture_failure("capture", e)
                     if not should_retry:
@@ -234,10 +293,9 @@ class EmulatorCaptureSession:
                 self.state = "error"
                 self._last_error_at = time.time()
                 if not self.error:
-                    self.error = "模拟器采集线程异常退出"
-            logger.error(f"[annotator] emulator capture loop crashed, session={self.session_id}, config={self.config_name}")
+                    self.error = "游戏画面采集失败"
+            logger.error(f"[annotator] desktop capture loop crashed, session={self.session_id}, config={self.config_name}")
         finally:
-            self._release_device(device)
             if self.state != "error":
                 with self._frame_lock:
                     self.state = "stopped"
@@ -256,10 +314,10 @@ class EmulatorCaptureSession:
 
         if state != "running":
             if state == "error":
-                raise AnnotatorError("emulator_error", f"模拟器画面不可用: {error or 'unknown'}", 409)
+                raise AnnotatorError("emulator_error", f"桌面客户端画面不可用: {error or 'unknown'}", 409)
             if state == "starting":
-                raise AnnotatorError("emulator_starting", "模拟器画面尚未就绪，请稍后重试", 409)
-            raise AnnotatorError("emulator_not_running", "模拟器画面未启动", 409)
+                raise AnnotatorError("emulator_starting", "桌面客户端画面尚未就绪，请稍后重试", 409)
+            raise AnnotatorError("emulator_not_running", "桌面客户端画面未启动", 409)
 
         if frame is None:
             raise AnnotatorError("no_frame", "当前没有可用帧，无法截图", 400)
@@ -438,47 +496,6 @@ class AnnotatorManager:
     def _cleanup_session_dir(self, session: AnnotatorSession, reason: str) -> bool:
         return self._cleanup_session_dir_path(session.session_id, session.root, reason)
 
-    def _cleanup_foreign_session_dirs(self, keep_session_id: str, reason: str) -> int:
-        removed = 0
-        if not ANNOTATOR_ROOT.exists():
-            return removed
-
-        for target in ANNOTATOR_ROOT.iterdir():
-            if target.name == keep_session_id:
-                continue
-            try:
-                if self._cleanup_session_dir_path(target.name, target, reason):
-                    removed += 1
-            except Exception:
-                logger.exception(
-                    f"[annotator] foreign session dir cleanup failed, session={target.name}, reason={reason}"
-                )
-        return removed
-
-    def _replace_active_sessions(self, session: AnnotatorSession, reason: str) -> int:
-        with self._lock:
-            replaced_sessions = [
-                (session_id, existing)
-                for session_id, existing in self._sessions.items()
-                if session_id != session.session_id
-            ]
-            self._sessions = {session.session_id: session}
-
-        for session_id, existing in replaced_sessions:
-            try:
-                existing.shutdown()
-            except Exception:
-                logger.exception(
-                    f"[annotator] old session shutdown failed, session={session_id}, reason={reason}"
-                )
-            try:
-                self._cleanup_session_dir(existing, reason)
-            except Exception:
-                logger.exception(
-                    f"[annotator] old session dir cleanup failed, session={session_id}, reason={reason}"
-                )
-        return len(replaced_sessions)
-
     def close_session(self, session_id: str, reason: str = "manual", raise_if_missing: bool = False) -> dict[str, Any]:
         with self._lock:
             session = self._sessions.pop(session_id, None)
@@ -513,19 +530,11 @@ class AnnotatorManager:
 
     def create_session(self) -> dict[str, Any]:
         self._cleanup_expired_sessions()
-        with self._cleanup_lock:
-            session_id = uuid.uuid4().hex
-            session = AnnotatorSession(session_id)
-            replace_reason = f"replaced_by:{session_id}"
-            replaced_count = self._replace_active_sessions(session, replace_reason)
-            orphan_removed = self._cleanup_foreign_session_dirs(
-                keep_session_id=session_id,
-                reason=f"create_session:{session_id}",
-            )
-        logger.info(
-            f"[annotator] session created, session={session_id}, "
-            f"replaced_sessions={replaced_count}, removed_other_dirs={orphan_removed}"
-        )
+        session_id = uuid.uuid4().hex
+        session = AnnotatorSession(session_id)
+        with self._lock:
+            self._sessions[session_id] = session
+        logger.info(f"[annotator] session created, session={session_id}")
         return session.snapshot()
 
     def _get_session(self, session_id: str) -> AnnotatorSession:
@@ -918,25 +927,77 @@ class AnnotatorManager:
     @staticmethod
     def list_rule_source(rel_dir: str = "") -> dict[str, Any]:
         base = AnnotatorManager._resolve_tasks_subdir(rel_dir)
+        base_rel = base.relative_to(TASKS_ROOT).as_posix() if base != TASKS_ROOT else ""
+        groups = _asset_groups()
+        scope = [TASKS_ROOT / directory for paths in groups.values() for directory in paths]
+        if base != TASKS_ROOT and not any(base.is_relative_to(path) or path.is_relative_to(base) for path in scope):
+            raise AnnotatorError("inactive_asset_directory", "此目录不在当前任务素材范围内", 404)
         directories: list[str] = []
         json_files: list[str] = []
+        directory_titles = {}
+        file_details = {}
         for item in sorted(base.iterdir(), key=lambda x: x.name.lower()):
+            if not item.resolve().is_relative_to(TASKS_ROOT):
+                continue
             if item.is_dir():
-                if item.name.startswith("__"):
+                if item.name.startswith("__") or not _asset_directory_has_rules(item, scope):
                     continue
                 directories.append(item.name)
+                directory_titles[item.name] = _asset_directory_title(item.relative_to(TASKS_ROOT).as_posix())
             elif item.is_file() and item.suffix.lower() == ".json":
+                if not any(base.is_relative_to(path) for path in scope):
+                    continue
                 json_files.append(item.name)
+                file_details[item.name] = AnnotatorManager._describe_rule_file(item)
 
-        base_rel = ""
-        if base != TASKS_ROOT:
-            base_rel = str(base.relative_to(TASKS_ROOT).as_posix())
+        directory_groups = []
+        if base == TASKS_ROOT:
+            for title, paths in groups.items():
+                names = list(dict.fromkeys(path.split("/", 1)[0] for path in paths))
+                names = [name for name in names if name in directory_titles]
+                if names:
+                    directory_groups.append({"title": title, "directories": names})
 
         return {
             "base_dir": base_rel,
+            "local_dir": str(base),
+            "directory_title": _asset_directory_title(base_rel),
             "directories": directories,
+            "directory_titles": directory_titles,
+            "directory_groups": directory_groups,
+            "can_create": any(base.is_relative_to(path) for path in scope),
             "json_files": json_files,
+            "file_details": file_details,
         }
+
+    @staticmethod
+    def _describe_rule_file(path: Path) -> dict[str, Any]:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"status": "unreadable"}
+
+        rule_type = AnnotatorManager._detect_rule_type(data)
+        if rule_type == "unknown":
+            return {"status": "empty" if data == [] else "unsupported"}
+
+        items = data["list"] if rule_type == "list" else data
+        items = [item for item in items if isinstance(item, dict)]
+        examples = []
+        for item in items:
+            name = str(item.get("itemName") or "").strip()
+            description = str(item.get("description") or "").strip()
+            if not description or description.lower() in ("description", "ocr-description"):
+                description = name
+            if description and description not in examples:
+                examples.append(description)
+            if len(examples) == 4:
+                break
+
+        result = {"status": "rules", "rule_type": rule_type, "count": len(items), "examples": examples}
+        if rule_type == "list":
+            result["list_type"] = data.get("type", field_default("list", "type", "image"))
+        return result
 
     @staticmethod
     def create_rule_json(rel_dir: str, file_name: str) -> dict[str, Any]:
@@ -976,11 +1037,11 @@ class AnnotatorManager:
 
     @staticmethod
     def _detect_rule_type(data: Any) -> str:
-        if isinstance(data, dict) and "list" in data and "name" in data:
+        if isinstance(data, dict) and isinstance(data.get("list"), list) and "name" in data:
             return "list"
         if isinstance(data, list) and data:
             item = data[0]
-            if not isinstance(item, dict):
+            if not isinstance(item, dict) or "itemName" not in item:
                 return "unknown"
             if "imageName" in item:
                 return "image"
@@ -1428,7 +1489,8 @@ class AnnotatorManager:
         ok, encoded = cv2.imencode(target_image.suffix.lower(), crop)
         if not ok:
             raise AnnotatorError("save_image_failed", "保存裁剪图片失败", 500)
-        encoded.tofile(target_image)
+        with atomic_write(target_image, mode="wb", overwrite=True) as output:
+            output.write(encoded.tobytes())
 
         logger.info(
             f"[annotator] save crop image, session={session_id}, image={image_id}, target={target_image}, roi={roi_text}"

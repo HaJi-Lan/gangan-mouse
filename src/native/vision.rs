@@ -86,7 +86,7 @@ impl Matcher {
         let len=aw.checked_mul(ah).filter(|n|*n<=16_777_216).ok_or("template FFT exceeds image workspace")?;
         let out_len=(w-tw+1)*(h-th+1);
         let mut numerator=vec![Complex::default();len];
-        let mut stats=vec![[0.0;4];out_len];
+        let mut stats = if mask.is_some() { vec![[0.0; 4]; out_len] } else { Vec::new() };
         let mut mask_spectrum=mask.map(|m| {
             let mut spectrum=vec![Complex::default();len];
             for y in 0..th {for x in 0..tw {
@@ -123,38 +123,51 @@ impl Matcher {
             self.transform(&mut squares,aw,ah,false);
             for i in 0..len {squares[i]*=m[i];}
             for (i,value) in self.extract(squares,aw,ah,w,h,tw,th).into_iter().enumerate() {stats[i][3]=value;}
-        } else {
-            stats=plain_stats(s,tw,th);
         }
         let numerator=self.extract(numerator,aw,ah,w,h,tw,th);
+        if mask.is_none() {
+            stats = plain_stats(s, tw, th);
+        }
         Ok(numerator.iter().zip(stats).map(|(dot,stat)| score(*dot,stat,count,variance,mask.is_some())).collect())
     }
 
 }
 
-fn plain_stats(s:&Frame<'_>,tw:usize,th:usize)->Vec<[f64;4]> {
-    let (w,h,c)=(s.width,s.height,s.channels);
-    let stride=w+1;
-    let mut integral=vec![[0.0;4];stride*(h+1)];
-    for y in 0..h {
-        let mut row=[0.0;4];
-        for x in 0..w {
-            for channel in 0..c {
-                let v=s.pixels[(y*w+x)*c+channel] as f64;
-                row[channel]+=v; row[3]+=v*v;
+fn plain_stats(source: &Frame<'_>, width: usize, height: usize) -> Vec<[f64; 4]> {
+    let row_size = source.width * source.channels;
+    let rows = source.pixels.chunks_exact(row_size);
+    let mut columns = vec![[0.0; 4]; source.width];
+    let mut result = Vec::with_capacity((source.width - width + 1) * (source.height - height + 1));
+    // Keep only the sums for the active rows instead of a full-image integral table.
+    let update_columns = |columns: &mut [[f64; 4]], row: &[u8], sign: f64| {
+        for (stat, pixel) in columns.iter_mut().zip(row.chunks_exact(source.channels)) {
+            for (channel, &value) in pixel.iter().enumerate() {
+                let value = f64::from(value);
+                stat[channel] += sign * value;
+                stat[3] += sign * value * value;
             }
-            for channel in 0..4 {integral[(y+1)*stride+x+1][channel]=row[channel]+integral[y*stride+x+1][channel];}
         }
+    };
+    for row in rows.clone().take(height - 1) {
+        update_columns(&mut columns, row, 1.0);
     }
-    let mut result=Vec::with_capacity((w-tw+1)*(h-th+1));
-    for y in 0..=h-th {for x in 0..=w-tw {
-        let mut stat=[0.0;4];
-        for channel in 0..4 {
-            stat[channel]=integral[(y+th)*stride+x+tw][channel]-integral[y*stride+x+tw][channel]
-                -integral[(y+th)*stride+x][channel]+integral[y*stride+x][channel];
+    for (added, removed) in rows.clone().skip(height - 1).zip(rows) {
+        update_columns(&mut columns, added, 1.0);
+        let mut sum = [0.0; 4];
+        for column in &columns[..width] {
+            for channel in 0..4 {
+                sum[channel] += column[channel];
+            }
         }
-        result.push(stat);
-    }}
+        result.push(sum);
+        for (left, right) in columns.iter().zip(&columns[width..]) {
+            for channel in 0..4 {
+                sum[channel] += right[channel] - left[channel];
+            }
+            result.push(sum);
+        }
+        update_columns(&mut columns, removed, -1.0);
+    }
     result
 }
 

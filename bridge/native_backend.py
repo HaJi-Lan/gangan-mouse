@@ -1,16 +1,27 @@
 """Rust device/vision adapter; original Python methods remain available for comparison."""
 import atexit
 import json
+import mmap
 import os
 import subprocess
 import threading
 import queue
+import time
+import uuid
+
+
+def array_bytes(array):
+    if array.size and array.flags.c_contiguous:
+        return memoryview(array).cast('B')
+    return array.tobytes()
 
 
 class NativeClient:
     def __init__(self, executable):
         self.executable = executable
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.frame_mapping = None
+        self.frame_name = None
         self._spawn()
         atexit.register(self.close)
         reply, _ = self.request('ping')
@@ -30,15 +41,17 @@ class NativeClient:
                     if not line:
                         raise RuntimeError('Rust device worker exited')
                     response = json.loads(line)
-                    chunks = bytearray()
-                    remaining = response['bytes']
-                    while remaining:
-                        part = process.stdout.read(remaining)
-                        if not part:
-                            raise RuntimeError('Rust device worker returned an incomplete frame')
-                        chunks.extend(part)
-                        remaining -= len(part)
-                    responses.put((response, bytes(chunks)))
+                    data = bytearray(response['bytes'])
+                    # Release the view and buffer before blocking on the next response.
+                    with memoryview(data) as view:
+                        offset = 0
+                        while offset < len(view):
+                            count = process.stdout.readinto(view[offset:])
+                            if not count:
+                                raise RuntimeError('Rust device worker returned an incomplete frame')
+                            offset += count
+                    responses.put((response, data))
+                    del data
             except Exception as error:
                 responses.put(error)
         self.reader = threading.Thread(target=read, daemon=True)
@@ -65,21 +78,23 @@ class NativeClient:
             if self.process.poll() is not None:
                 self._stop()
                 self._spawn()
-            request = dict(fields, command=command, bytes=len(payload))
+            parts = payload if isinstance(payload, tuple) else (payload,)
+            request = dict(fields, command=command, bytes=sum(map(len, parts)))
             self.process.stdin.write(json.dumps(request).encode('utf-8') + b'\n')
-            self.process.stdin.write(payload)
+            for part in parts:
+                self.process.stdin.write(part)
             self.process.stdin.flush()
             try:
                 received = self.responses.get(timeout=timeout)
             except queue.Empty:
                 self._stop(kill=True)
-                if command == 'desktop_press' or command == 'adb' and fields.get('action') in ('tap', 'swipe'):
+                if command in ('desktop_press', 'desktop_input'):
                     from module.exception import RequestHumanTakeover
                     raise RequestHumanTakeover('Rust input timed out; stop to avoid duplicate clicks')
                 raise RuntimeError(f'Rust {command} timed out after {timeout}s')
             if isinstance(received, Exception):
                 self._stop(kill=True)
-                if command == 'desktop_press' or command == 'adb' and fields.get('action') in ('tap', 'swipe'):
+                if command in ('desktop_press', 'desktop_input'):
                     from module.exception import RequestHumanTakeover
                     raise RequestHumanTakeover('Rust input connection lost; stop to avoid duplicate clicks')
                 raise received
@@ -90,21 +105,56 @@ class NativeClient:
 
     def close(self):
         atexit.unregister(self.close)
-        self._stop()
+        with self.lock:
+            self._stop()
+            if self.frame_mapping is not None:
+                self.frame_mapping.close()
+                self.frame_mapping = None
+
+    def capture(self, hwnd, width, height, backend='gdi', pid=None):
+        fields = dict(hwnd=hwnd, width=width, height=height, client=True, backend=backend)
+        if pid is not None:
+            fields['pid'] = pid
+        size = width * height * 3
+        with self.lock:
+            if os.name == 'nt' and 'shared_frame' in self.features and 0 < size <= 64 * 1024 * 1024:
+                try:
+                    if self.frame_mapping is None or len(self.frame_mapping) != size:
+                        if self.frame_mapping is not None:
+                            self.frame_mapping.close()
+                            self.frame_mapping = None
+                        self.frame_name = 'Local\\GanganMouseFrame-' + uuid.uuid4().hex
+                        self.frame_mapping = mmap.mmap(-1, size, tagname=self.frame_name)
+                    reply, data = self.request('capture', shared_frame=self.frame_name, timeout=3, **fields)
+                    if reply.get('shared_bytes') == size and not data:
+                        # Each returned frame owns its bytes, including frames retained by the task.
+                        with memoryview(self.frame_mapping) as view:
+                            return reply, bytearray(view)
+                    if len(data) == size:
+                        return reply, data
+                    raise RuntimeError('Rust capture returned an incomplete frame')
+                except (OSError, ValueError):
+                    pass
+                except RuntimeError as error:
+                    if str(error) != 'shared frame mapping unavailable':
+                        raise
+            return self.request('capture', timeout=3, **fields)
 
     def match(self, source, template):
-        response, _ = self.request('match', source.tobytes() + template.tobytes(),
+        response, _ = self.request('match', (array_bytes(source), array_bytes(template)),
             width=source.shape[1], height=source.shape[0],
             template_width=template.shape[1], template_height=template.shape[0])
         return response['score'], (response['x'], response['y'])
 
     def match_map(self, source, template, mask=None):
         import numpy as np
-        payload = source.tobytes() + template.tobytes() + (b'' if mask is None else mask.tobytes())
+        payload = (array_bytes(source), array_bytes(template))
+        if mask is not None:
+            payload += (array_bytes(mask),)
         reply, data = self.request('match_map', payload, width=source.shape[1], height=source.shape[0],
             template_width=template.shape[1], template_height=template.shape[0],
             channels=1 if source.ndim == 2 else source.shape[2], masked=mask is not None)
-        return np.frombuffer(data,dtype='<f4').reshape(reply['height'],reply['width']).copy()
+        return np.frombuffer(data, dtype='<f4').reshape(reply['height'], reply['width'])
 
 
 def install_native_backend():
@@ -115,21 +165,18 @@ def install_native_backend():
     import cv2
     import numpy as np
     from module.atom import image as rule_images
-    from module.device.method.adb import Adb, retry
     from module.device.method.windows_impl import Window
-    from module.device.method.nemu_ipc import NemuIpcImpl, retry as nemu_retry
     from module.device.method.desktop_impl import dpi_awareness
+    from module.base.cBezier import human_track
     from module.logger import logger
     from module.exception import RequestHumanTakeover
     from win32gui import GetClientRect
 
     client = NativeClient(executable)
-    original_capture = Window.screenshot_window_background
     original_desktop = Window.screenshot_desktop_bitblt
-    original_shell = Adb.adb_shell
-    original_adb = Adb.screenshot_adb
     original_press = Window._desktop_press
-    original_nemu = NemuIpcImpl.screenshot
+    original_move = Window.move_desktop_window_message
+    original_draw = Window.draw_window_message
 
     class RuleVision:
         def __getattr__(self, key):
@@ -155,87 +202,100 @@ def install_native_backend():
             return actual
 
     def capture(window):
-        desktop = getattr(window, 'is_desktop_window', False)
-        if desktop:
-            window.desktop_window_restore_if_minimized()
-            window._desktop_assert_window_pos(window.root_handle_num)
-            with dpi_awareness():
-                rect = GetClientRect(window.screenshot_handle_num)
-                width, height = rect[2]-rect[0], rect[3]-rect[1]
-            if width <= 0 or height <= 0:
-                raise RequestHumanTakeover('Desktop client window is minimized, screenshot unavailable. 请恢复游戏窗口')
+        window.desktop_window_restore_if_minimized()
+        window._desktop_assert_window_pos(window.root_handle_num)
+        with dpi_awareness():
+            left, top, right, bottom = GetClientRect(window.screenshot_handle_num)
+        width, height = right - left, bottom - top
+        if width <= 0 or height <= 0:
+            raise RequestHumanTakeover('Desktop client window is minimized, screenshot unavailable')
+        hwnd = window.screenshot_handle_num
+        pid = window.desktop_pid()
+        backend = os.environ.get('GANGAN_CAPTURE_BACKEND', 'gdi')
+        for attempt in range(2):
+            try:
+                _, data = client.capture(hwnd, width, height, backend=backend, pid=pid)
+                image = np.frombuffer(data, np.uint8).reshape(height, width, 3)
+                break
+            except RuntimeError as error:
+                if str(error) in ('invalid window handle', 'window owner changed'):
+                    raise RequestHumanTakeover('Desktop target window is no longer available') from error
+                if attempt:
+                    raise
+                logger.warning(f'Rust capture failed, retrying: {error}')
+                time.sleep(0.05)
+        # A static game view may be valid for arbitrarily long; only fully black frames are tracked.
+        if image.any():
+            window._native_black_since = None
         else:
-            width, height = window.screenshot_size
-        _, data = client.request('capture', hwnd=window.screenshot_handle_num,
-                                 width=width, height=height, client=desktop)
-        image = np.frombuffer(data, np.uint8).reshape(height, width, 3).copy()
-        target = tuple(window.screenshot_size)
-        if desktop and (width, height) != target:
+            now = time.monotonic()
+            since = getattr(window, '_native_black_since', None)
+            if since is None:
+                window._native_black_since = now
+                logger.warning('Desktop client screenshot is black')
+            elif now - since >= 15:
+                raise RequestHumanTakeover('Desktop client screenshot has remained black for 15 seconds')
+        target = window.screenshot_size
+        if (width, height) != target:
             image = cv2.resize(image, target)
         if mode == 'compare':
-            reference = original_desktop(window) if desktop else original_capture(window)
+            reference = original_desktop(window)
             logger.info(f'Rust capture comparison: shape={image.shape}, mean difference={np.abs(image.astype(float)-reference).mean():.3f}')
             return reference
         return image
-
-    def shell(device, cmd, *args, **kwargs):
-        # Keep existing retry decorators, random paths, press timing and non-ADB
-        # control methods. Never retry an uncertain click through another backend.
-        if (mode != 'compare' and not getattr(device.config, 'DEVICE_OVER_HTTP', False)
-                and isinstance(cmd, (list, tuple)) and not args and not kwargs
-                and ((len(cmd) == 4 and list(cmd[:2]) == ['input', 'tap'])
-                     or (len(cmd) == 7 and list(cmd[:2]) == ['input', 'swipe']))):
-            action = cmd[1]
-            fields = dict(zip(('x', 'y', 'end_x', 'end_y', 'duration_ms'), map(int, cmd[2:])))
-            _, data = client.request('adb', executable=str(device.adb_binary),
-                serial=str(device.serial), action=action, **fields)
-            return data.decode('utf-8').rstrip()
-        return original_shell(device, cmd, *args, **kwargs)
-
-    @retry
-    def screenshot_adb(device):
-        if mode == 'compare' or getattr(device.config, 'DEVICE_OVER_HTTP', False):
-            return original_adb(device)
-        if 'adb_capture_rgb' in client.features:
-            reply, data = client.request('adb', executable=str(device.adb_binary),
-                                         serial=str(device.serial), action='capture_rgb')
-            return np.frombuffer(data, np.uint8).reshape(reply['height'], reply['width'], 3).copy()
-        _, data = client.request('adb', executable=str(device.adb_binary),
-                                serial=str(device.serial), action='capture')
-        image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-        if image is None:
-            raise RuntimeError('Rust ADB returned an invalid PNG screenshot')
-        return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
     def desktop_press(window, x, y, seconds):
         if mode == 'compare':
             return original_press(window, x, y, seconds)
         window.desktop_window_restore_if_minimized()
+        if 'desktop_input' in client.features:
+            return desktop_input(window, (x, y), 'press', hold=float(seconds))
         window.move_desktop_window_message(x, y)
         px, py = window.desktop_message_coord(x, y)
         client.request('desktop_press', hwnd=window.root_handle_num,
                        x=int(px), y=int(py), seconds=float(seconds), timeout=max(30,seconds+5))
 
-    @nemu_retry
-    def nemu_capture(implementation):
-        reply, data = client.request('nemu_capture', folder=implementation.nemu_folder,
-            instance=implementation.instance_id, display=implementation.display_id, timeout=0.5)
-        implementation.width, implementation.height = reply['width'], reply['height']
-        frame = np.frombuffer(data,np.uint8).reshape(reply['height'],reply['width'],4).copy()
-        if mode == 'compare':
-            reference = original_nemu(implementation)
-            logger.info(f'Rust MuMu comparison: mean difference={np.abs(frame.astype(float)-reference).mean():.3f}')
-            return reference
-        return frame
+    def desktop_input(window, target, operation, end=None, hold=0, drag=()):
+        target = tuple(map(int, target))
+        start = getattr(window, '_desktop_cursor', None)
+        trace = []
+        if start is not None and start != target:
+            trace = human_track(start, target, interval=window.DESKTOP_MOVE_STEP)
+            if len(trace) > window.DESKTOP_MOVE_MAX_POINTS:
+                step = len(trace) / window.DESKTOP_MOVE_MAX_POINTS
+                trace = [trace[int(i * step)] for i in range(window.DESKTOP_MOVE_MAX_POINTS)]
+        moves = [[float(x), float(y)] for x, y in trace] + [list(target)]
+        end = tuple(map(int, end)) if end is not None else target
+        width, height = window.screenshot_size
+        vw, vh = window.desktop_client_size_virtual()
+        client.request('desktop_input', hwnd=window.root_handle_num, pid=window.desktop_pid(), operation=operation,
+                       moves=moves, end=end, hold=hold, drag=drag, width=width, height=height,
+                       virtual_width=vw, virtual_height=vh,
+                       timeout=max(30, hold + sum(step['delay'] for step in drag) + 5))
+        window._desktop_cursor = end
 
-    # Restrict the numerical backend to RuleImage; other modules retain cv2.
+    def desktop_move(window, x, y):
+        if mode == 'compare' or 'desktop_input' not in client.features:
+            return original_move(window, x, y)
+        desktop_input(window, (x, y), 'move')
+
+    def desktop_draw(window, points):
+        if mode == 'compare' or 'desktop_input' not in client.features:
+            return original_draw(window, points)
+        window.desktop_window_restore_if_minimized()
+        trace = [point for p1, p2 in zip(points, points[1:])
+                 for point in human_track(p1, p2, interval=10)]
+        drag = [dict(point=[float(x), float(y)],
+                     delay=0.08 if len(trace) - index <= 3 else
+                     (10 + int(np.random.randint(-2, 2))) / 1000.0)
+                for index, (x, y) in enumerate(trace)]
+        desktop_input(window, points[0], 'drag', end=points[-1], hold=0.05, drag=drag)
+
     rule_images.cv2 = RuleVision()
-    Window.screenshot_window_background = capture
     Window.screenshot_desktop_bitblt = capture
-    Adb.adb_shell = shell
-    Adb.screenshot_adb = screenshot_adb
     Window._desktop_press = desktop_press
-    NemuIpcImpl.screenshot = nemu_capture
+    Window.move_desktop_window_message = desktop_move
+    Window.draw_window_message = desktop_draw
     from native_ocr import install_native_ocr
     install_native_ocr(client, mode)
     logger.info(f'Rust device/vision backend active: {mode}; template maps and local OCR normalization/inference/CTC/box filtering use Rust; SIFT remains Python')

@@ -16,7 +16,6 @@ from tasks.Exploration.assets import ExplorationAssets
 from tasks.GameUi.game_ui import GameUi
 from tasks.GameUi.page import page_main, page_town, page_exploration
 from tasks.base_task import BaseTask
-from tasks.Script.config_device import ScreenshotMethod, ControlMethod
 from tasks.Component.RightActivity.right_activity import RightActivity
 from tasks.Restart.assets import RestartAssets
 from tasks.Exploration.config import ExplorationLevel
@@ -74,8 +73,6 @@ class ExpTest(RightActivity, FastDevice, RestartAssets, ExplorationAssets):
 
     def init(self, name: str):
         self.name = name
-        self.config.model.script.device.screenshot_method = ScreenshotMethod.WINDOW_BACKGROUND
-        self.config.model.script.device.control_method = ControlMethod.WINDOW_MESSAGE
 
     def _exit(self):
         self.goto_page(page_town)
@@ -323,7 +320,6 @@ class ExpTest(RightActivity, FastDevice, RestartAssets, ExplorationAssets):
         self.goto_page(page_main)
 
     def open_expect_level(self, level: int):
-        self.config.model.script.device.control_method = ControlMethod.UIAUTOMATOR2
         exploration_level = self.exp_level_map.get(level, None)
         swipeCount = 0
         while 1:
@@ -342,7 +338,6 @@ class ExpTest(RightActivity, FastDevice, RestartAssets, ExplorationAssets):
                     f"Swiped too many times ({swipeCount}), seems stuck in exploration level selection"
                 )
                 return False
-        self.config.model.script.device.control_method = ControlMethod.WINDOW_MESSAGE
 
         self.O_E_EXPLORATION_LEVEL_NUMBER.keyword = exploration_level
         while 1:

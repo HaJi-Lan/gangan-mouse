@@ -41,7 +41,7 @@ class GameTooManyClickError(Exception):
     pass
 
 
-class EmulatorNotRunningError(Exception):
+class DesktopWindowNotFound(Exception):
     pass
 
 

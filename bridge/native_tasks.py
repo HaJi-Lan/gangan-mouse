@@ -614,8 +614,7 @@ def load_native_task(command, executable, features, original_load, name, path):
                 config = self.config.orochi
                 mode = config.orochi_config
                 return dict(soul=config.switch_soul.model_dump(), role=mode.user_status,
-                            soul_buff=mode.soul_buff_enable,
-                            check_true_orochi=mode.check_true_orochi_enable)
+                            soul_buff=mode.soul_buff_enable)
 
             def _native_action(self, action):
                 if action['op'] == 'goto' and action['page'] == 'orochi':
@@ -696,9 +695,6 @@ def load_native_task(command, executable, features, original_load, name, path):
                     if step['click']:
                         return bool(self.appear_then_click(self.I_OROCHI_WILD_FIRE, interval=1, threshold=0.8))
                     return bool(self.appear(self.I_OROCHI_WILD_FIRE, threshold=0.8))
-                elif op == 'schedule_true_orochi':
-                    logger.info('Find true orochi after orochi battle, set TrueOrochi task to run now')
-                    self.set_next_run(task='TrueOrochi', success=False, finish=False, server=False, target=datetime.now())
                 elif op == 'schedule':
                     self.set_next_run('Orochi', finish=step['success'], success=step['success'])
                 else:
@@ -725,8 +721,8 @@ def load_native_task(command, executable, features, original_load, name, path):
         class ScriptTask(RealmRaidTask, original):
             pass
     elif 'guild' in features and command in (
-        'KekkaiUtilize', 'KekkaiActivation', 'CollectiveMissions', 'Hunt', 'RyouToppa',
-        'AbyssShadows', 'DemonRetreat', 'GuildBanquet', 'GuildActivityMonitor', 'Dokan',
+        'KekkaiUtilize', 'KekkaiActivation', 'RyouToppa', 'AbyssShadows',
+        'DemonRetreat', 'GuildActivityMonitor', 'Dokan',
     ):
         from native_guild import GuildTask
 

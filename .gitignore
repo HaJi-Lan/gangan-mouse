@@ -4,6 +4,7 @@
 /toolkit/
 *.exe
 *.dll
+!/WebView2Loader.dll
 *.log
 __pycache__/
 *.py[cod]

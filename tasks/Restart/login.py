@@ -33,8 +33,8 @@ class LoginHandler(BaseTask, RestartAssets, GameUiAssets, GeneralBuffAssets):
         self.device.stuck_record_add('LOGIN_CHECK')
 
         confirm_timer = Timer(1.5, count=2).start()
-        orientation_timer = Timer(10)
         login_success = False
+        selected_desktop = self.device.desktop_window_target()
         # 本次登录已处理过的 MPay 弹窗次数，用于给「关掉又重弹」封顶
         popup_handled = 0
 
@@ -44,8 +44,10 @@ class LoginHandler(BaseTask, RestartAssets, GameUiAssets, GeneralBuffAssets):
             MPay 是独立顶层窗口，主窗口截图识别不到，只能按 HWND 枚举检查。
             """
             nonlocal popup_handled
-            if not self.device.is_desktop or not self.device.find_desktop_login_popup():
+            if not self.device.find_desktop_login_popup():
                 return False
+            if selected_desktop:
+                raise RequestHumanTakeover('请在所选桌面窗口手动登录并进入庭院')
             popup_handled += 1
             if popup_handled > DESKTOP_MPAY_CLOSE_LIMIT:
                 raise GameStuckError(
@@ -62,12 +64,6 @@ class LoginHandler(BaseTask, RestartAssets, GameUiAssets, GeneralBuffAssets):
             # MPay 可能在启动后、重登时或登录中途反复出现，每轮都要处理
             if handle_desktop_login_popup():
                 continue
-            # Watch device rotation
-            if not login_success and orientation_timer.reached():
-                # Screen may rotate after starting an app
-                self.device.get_orientation()
-                orientation_timer.reset()
-
             self.device.screenshot()
             # 截图与窗口枚举有竞态，截图后再查一次，避免刚出现的 MPay 进入图像识别
             if handle_desktop_login_popup():
@@ -139,6 +135,11 @@ class LoginHandler(BaseTask, RestartAssets, GameUiAssets, GeneralBuffAssets):
             if self.appear_then_click(self.I_LOGIN_LOGIN_ONMYOJI_GENIE):
                 logger.info("click onmyoji genie")
                 continue
+            if selected_desktop:
+                if (self.appear(self.I_LOGIN_SPECIFIC_SERVE) or self.appear(self.I_CHARACTARS)
+                        or self.appear(self.I_LOGIN_8) or self.appear(self.I_LOGIN_16)):
+                    raise RequestHumanTakeover('请在所选桌面窗口手动登录并进入庭院')
+                continue
             # 点击屏幕进入游戏
             if self.appear(self.I_LOGIN_SPECIFIC_SERVE, interval=0.6) \
                     and self.ocr_appear_click(self.O_LOGIN_SPECIFIC_SERVE, interval=0.6):
@@ -184,8 +185,7 @@ class LoginHandler(BaseTask, RestartAssets, GameUiAssets, GeneralBuffAssets):
             try:
                 self._app_handle_login()
                 # 桌面：登录成功后标记登录态，app_is_running 才会判定为已在游戏中
-                if self.device.is_desktop:
-                    self.device.desktop_mark_logged_in()
+                self.device.desktop_mark_logged_in()
                 if self.config.restart.harvest_config.enable:
                     self.harvest()
                 return True
