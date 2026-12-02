@@ -58,11 +58,20 @@ def gitee_release(session, url, release, commit, assets, token):
         'body': notes,
         'prerelease': str(release['prerelease']).lower(),
     }
-    if response.status_code == 404:
+    destination = None
+    if response.status_code != 404:
+        require_success(response, f'Look up Gitee release {tag}')
+        destination = response.json()
+
+    # Gitee can return HTTP 200 with a JSON null when only the Git tag exists.
+    if destination is None:
         response = session.post(url, data={**metadata, 'access_token': token,
                                            'target_commitish': commit}, timeout=30)
-    require_success(response, 'Read or create Gitee release')
-    destination = response.json()
+        require_success(response, f'Create Gitee release {tag}')
+        destination = response.json()
+
+    if not isinstance(destination, dict) or not destination.get('id'):
+        raise RuntimeError(f'Gitee did not return a release ID for {tag}.')
     if (destination['name'] != metadata['name'] or destination['body'] != notes
             or destination['prerelease'] != release['prerelease']):
         response = session.patch(f'{url}/{destination["id"]}',
