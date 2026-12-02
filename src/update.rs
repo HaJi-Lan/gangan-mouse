@@ -43,6 +43,18 @@ fn blob(layout: &Layout, revision: &str, name: &str) -> Result<Option<Vec<u8>>, 
     git_bytes(layout, &["show", &format!("{revision}:{name}")]).map(Some)
 }
 
+fn binary_revision(layout: &Layout, revision: &str) -> Result<String, String> {
+    let Some(paths) = blob(layout, revision, "scripts/desktop-build-inputs.txt")? else {
+        return Ok(revision.into());
+    };
+    let paths = std::str::from_utf8(&paths).map_err(|e| e.to_string())?;
+    let mut args = vec!["--literal-pathspecs", "log", "--first-parent", "-1", "--format=%H", revision, "--"];
+    args.extend(paths.lines().filter(|line| !line.is_empty()));
+    let commit = git(layout, &args)?;
+    if commit.is_empty() { return Err("无法确定预编译程序对应的构建提交".into()); }
+    Ok(commit)
+}
+
 fn same_content(left: &[u8], right: &[u8]) -> bool {
     if left == right { return true; }
     match (std::str::from_utf8(left), std::str::from_utf8(right)) {
@@ -208,9 +220,11 @@ fn sync_with(layout: &Layout, identity: &str, source: &Source,
         }
     }
     let changes = runtime_changes(layout, &baseline, &after)?;
-    let rebuild = before != after || baseline != after || !layout.root.join("GanganMouse.exe").is_file();
-    // Download and verify the exact source commit before advancing the working tree.
-    let binary = if rebuild { prepare(layout, &after, &source.downloads)? } else { None };
+    let target_binary = binary_revision(layout, &after)?;
+    let replace_binary = !layout.root.join("GanganMouse.exe").is_file()
+        || binary_revision(layout, &baseline)? != target_binary;
+    let binary = if replace_binary { prepare(layout, &target_binary, &source.downloads)? } else { None };
+    let restart_required = before != after || baseline != after || replace_binary;
     let files = git_bytes(layout, &["diff", "--name-only", "-z", &before, &after])?;
     let files: Vec<_> = files.split(|b| *b == 0).filter(|name| !name.is_empty()).map(|name| String::from_utf8_lossy(name).to_string()).collect();
     fs::create_dir_all(&state).map_err(|e| e.to_string())?;
@@ -227,7 +241,7 @@ fn sync_with(layout: &Layout, identity: &str, source: &Source,
     }
     fs::write(&marker, &after).map_err(|e| format!("更新已完成，但任务版本记录失败：{e}"))?;
     let record = json!({"source":source.repository,"branch":source.branch,"downloads":source.downloads,"before":before,"after":after,
-        "files":files,"restart_required":rebuild});
+        "files":files,"restart_required":restart_required});
     writeln!(history, "{record}").map_err(|e| format!("更新已完成，但记录失败：{e}"))?;
     Ok(record)
 }

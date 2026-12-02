@@ -22,7 +22,7 @@ if (-not $LocalBuild) {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the installed source revision.' }
     $env:PYTHONUTF8 = '1'
     $env:PYTHONIOENCODING = 'utf-8'
-    & $taskPython (Join-Path $projectRoot 'scripts/install_prebuilt.py') --root $projectRoot --commit $taskCommit
+    & $taskPython (Join-Path $projectRoot 'scripts/install_prebuilt.py') --root $projectRoot --commit $taskCommit --source-revision $taskGit
     if ($LASTEXITCODE -ne 0) { throw 'Prebuilt program update failed; the current executable is preserved.' }
     return
 }

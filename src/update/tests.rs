@@ -188,6 +188,26 @@ fn latest_version_does_not_download_or_request_restart() {
     assert_eq!(fs::read_to_string(f.layout.root.join("GanganMouse.exe")).unwrap(), "installed fixture");
 }
 
+#[test]
+fn source_updates_reuse_the_latest_compatible_windows_build() {
+    let f = Fixture::new();
+    f.advance(&[("scripts/desktop-build-inputs.txt", b"scripts/desktop-build-inputs.txt\nsrc\n")]);
+    f.update().unwrap();
+    fs::write(f.layout.root.join("GanganMouse.exe"), b"installed program").unwrap();
+    f.advance(&[("README.md", b"documentation\n"), ("script.py", b"updated task entry point\n")]);
+    sync_with(&f.layout, &f.source, &f.settings(), |_, _, _| panic!("Source-only updates reuse the installed executable")).unwrap();
+    assert_eq!(fs::read(f.layout.upstream.join("script.py")).unwrap(), b"updated task entry point\n");
+    assert_eq!(fs::read(f.layout.root.join("GanganMouse.exe")).unwrap(), b"installed program");
+
+    f.advance(&[("src/main.rs", b"fn main() { /* new desktop */ }\n")]);
+    let build = Fixture::run(&f.seed, &["rev-parse", "HEAD"]);
+    f.advance(&[("README.md", b"updated documentation\n")]);
+    sync_with(&f.layout, &f.source, &f.settings(), |_, commit, _| {
+        assert_eq!(commit, build);
+        Ok(None)
+    }).unwrap();
+}
+
 
 #[test]
 fn source_settings_round_trip_and_invalid_values_keep_saved_settings() {

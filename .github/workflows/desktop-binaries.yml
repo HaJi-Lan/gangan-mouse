@@ -9,21 +9,32 @@ permissions:
   contents: write
 
 concurrency:
-  group: desktop-binary-${{ github.sha }}
+  group: desktop-binary-main
   cancel-in-progress: false
 
 jobs:
   windows:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 30
+    outputs:
+      uploaded: ${{ steps.publish.outputs.uploaded }}
     env:
       RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-gnu
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Check whether main needs a new Windows build
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/desktop_release.py plan
       - name: Prepare Windows GNU toolchain
+        if: steps.plan.outputs.build == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -34,48 +45,38 @@ jobs:
           "$sysroot/lib/rustlib/x86_64-pc-windows-gnu/bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
           'RUSTFLAGS=-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes' | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - name: Compile release executable
+        if: steps.plan.outputs.build == 'true'
         shell: pwsh
         run: |
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -LocalBuild
           if ($LASTEXITCODE -ne 0) { throw 'Desktop compilation failed.' }
       - name: Create exact-commit verification manifest
+        if: steps.plan.outputs.build == 'true'
+        env:
+          BUILD_COMMIT: ${{ steps.plan.outputs.commit }}
         shell: pwsh
         run: |
-          python scripts/make_binary_manifest.py --exe GanganMouse.exe --commit $env:GITHUB_SHA --output desktop-assets
+          python scripts/make_binary_manifest.py --exe GanganMouse.exe --commit $env:BUILD_COMMIT --output desktop-assets
           if ($LASTEXITCODE -ne 0) { throw 'Binary manifest validation failed.' }
           python scripts/collect_rust_notices.py --check
           if ($LASTEXITCODE -ne 0) { throw 'Dependency license notices are outdated.' }
-          Copy-Item LICENSE "desktop-assets/GanganMouse-$env:GITHUB_SHA-LICENSE.txt"
-          Copy-Item licenses/Rust-dependencies.txt "desktop-assets/GanganMouse-$env:GITHUB_SHA-NOTICES.txt"
+          Copy-Item LICENSE "desktop-assets/GanganMouse-$env:BUILD_COMMIT-LICENSE.txt"
+          Copy-Item licenses/Rust-dependencies.txt "desktop-assets/GanganMouse-$env:BUILD_COMMIT-NOTICES.txt"
       - name: Verify desktop update regression tests
+        if: steps.plan.outputs.build == 'true'
         shell: pwsh
         run: |
           cargo test --release --locked
           if ($LASTEXITCODE -ne 0) { throw 'Desktop regression tests failed.' }
-      - name: Publish precompiled update assets
+      - name: Publish and retain verified update assets
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          gh release view desktop-builds --json tagName 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create desktop-builds --prerelease --target $env:GITHUB_SHA --title 'Desktop update binaries' --notes 'Precompiled Windows desktop executables and exact-commit SHA-256 manifests for in-app updates. Download the base ZIP from the latest stable release for first-time use.'
-            if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare binary release.' }
-          }
-          $assets = @(gh release view desktop-builds --json assets --jq '.assets[].name')
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot list binary release assets.' }
-          $artifacts = @(Get-ChildItem desktop-assets -File)
-          if ($artifacts.Count -eq 4 -and -not ($artifacts | Where-Object { $_.Name -notin $assets })) {
-            Write-Output 'This commit already has a complete set of update files.'
-            exit 0
-          }
-          $files = @($artifacts.FullName)
-          gh release upload desktop-builds @files --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot publish precompiled updates.' }
+        run: python scripts/desktop_release.py publish
 
   sync-gitee:
     needs: windows
+    if: needs.windows.outputs.uploaded == 'true'
     uses: ./.github/workflows/sync-gitee-release.yml
     permissions:
       contents: read

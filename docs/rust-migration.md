@@ -46,3 +46,7 @@ $env:GANGAN_NATIVE_EXE = $env:GANGAN_TEST_NATIVE
 ```
 
 桌面测试从根目录的 `tests` 自动发现用例，使用保存的截图、隔离配置和模拟设备进行验证。
+
+## Windows 更新附件
+
+推送到 `main` 后，工作流根据 [`desktop-build-inputs.txt`](../scripts/desktop-build-inputs.txt) 查找最近一次影响 Windows 构建的提交。若该提交的 EXE 和 SHA-256 清单已发布并匹配，工作流跳过构建和上传。新附件校验通过后，`desktop-builds` 保留当前和上一组完整附件。新增嵌入式资源或构建输入时，请更新这份清单。

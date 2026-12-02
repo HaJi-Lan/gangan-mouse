@@ -7,11 +7,27 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import uuid
 
 DEFAULT_DOWNLOADS = 'https://github.com/HaJi-Lan/gangan-mouse/releases/download/desktop-builds/'
 MAX_BINARY = 64 * 1024 * 1024
+BUILD_INPUTS = 'scripts/desktop-build-inputs.txt'
+
+
+def binary_revision(root, revision, git='git'):
+    def read(*args):
+        return subprocess.check_output([git, '--literal-pathspecs', *args], cwd=root).decode('utf-8')
+
+    executable_name(revision)
+    if not read('ls-tree', revision, '--', BUILD_INPUTS):
+        return revision
+    paths = read('show', f'{revision}:{BUILD_INPUTS}').splitlines()
+    commit = read('log', '--first-parent', '-1', '--format=%H', revision, '--',
+                  *(path for path in paths if path)).strip()
+    executable_name(commit)
+    return commit
 
 
 def prune(directory, pattern, preserve=None, keep=2):
@@ -168,14 +184,16 @@ def main():
     parser.add_argument('--commit', required=True)
     parser.add_argument('--downloads')
     parser.add_argument('--stage-only', action='store_true')
+    parser.add_argument('--source-revision', metavar='GIT', help='Resolve --commit using this Git executable')
     args = parser.parse_args()
     downloads = args.downloads
     if downloads is None:
         settings = args.root / 'runtime/update-source.json'
         downloads = json.loads(settings.read_text('utf-8'))['downloads'] if settings.is_file() else DEFAULT_DOWNLOADS
-    staged = stage(args.root, args.commit, downloads)
+    commit = binary_revision(args.root, args.commit, args.source_revision) if args.source_revision else args.commit
+    staged = stage(args.root, commit, downloads)
     target = staged if args.stage_only else install(args.root, staged)
-    print(json.dumps({'path': str(target), 'commit': args.commit}), flush=True)
+    print(json.dumps({'path': str(target), 'commit': commit}), flush=True)
 
 
 if __name__ == '__main__':
