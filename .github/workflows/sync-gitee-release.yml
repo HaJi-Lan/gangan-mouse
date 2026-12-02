@@ -28,7 +28,8 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Initial synchronization can transfer several hundred megabytes to Gitee.
+    timeout-minutes: 360
     env:
       GITEE_ENABLED: ${{ secrets.GITEE_TOKEN != '' }}
     steps:
