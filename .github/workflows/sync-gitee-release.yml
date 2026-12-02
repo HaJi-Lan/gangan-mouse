@@ -1,0 +1,67 @@
+name: Sync GitHub releases to Gitee
+
+on:
+  release:
+    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      GITEE_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub release tag to sync
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitee-release-${{ inputs.tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GITEE_ENABLED: ${{ secrets.GITEE_TOKEN != '' }}
+    steps:
+      - name: Report missing Gitee token
+        if: env.GITEE_ENABLED != 'true'
+        run: |
+          echo '::warning::Gitee sync skipped. Set the GITEE_TOKEN repository secret to enable it.'
+      - uses: actions/checkout@v4
+        if: env.GITEE_ENABLED == 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the Marketplace action
+        if: env.GITEE_ENABLED == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: trustedinster/sync-release-gitee
+          ref: c91fb121df8bb3607b0d1294c31d649783bae120 # v1.3
+          path: .gitee-release-action
+          persist-credentials: false
+      - name: Set up release selection and attachment splitting
+        if: env.GITEE_ENABLED == 'true'
+        run: cp scripts/sync_gitee_release.py .gitee-release-action/sync_releases.py
+      - name: Mirror the release and its assets
+        if: env.GITEE_ENABLED == 'true'
+        uses: ./.gitee-release-action
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        with:
+          github_owner: ${{ github.repository_owner }}
+          github_repo: ${{ github.event.repository.name }}
+          gitee_owner: ${{ vars.GITEE_OWNER }}
+          gitee_repo: ${{ vars.GITEE_REPO || github.event.repository.name }}
+          gitee_token: ${{ secrets.GITEE_TOKEN }}
+          gitee_upload_retry_times: '3'
