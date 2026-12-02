@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod layout;
+mod app_settings;
 mod instance;
 mod help;
 mod editor;
@@ -34,6 +35,8 @@ struct Desktop {
     online: bool,
     updating: bool,
     confirm_update: bool,
+    app_settings: app_settings::AppSettings,
+    capture_backend_draft: Option<app_settings::CaptureBackend>,
     show_update_source: bool,
     update_source: update::Source,
     update_root: std::path::PathBuf,
@@ -88,14 +91,16 @@ impl Desktop {
         style.spacing.button_padding = egui::vec2(8.0, 4.0);
         cc.egui_ctx.set_style_of(egui::Theme::Light, style);
         let source = update::Source::load(&layout.root);
-        let source_error = source.as_ref().err().cloned();
+        let app_settings = app_settings::AppSettings::load(&layout.root);
+        let settings_error = app_settings.as_ref().err().or_else(|| source.as_ref().err()).cloned();
         Self {
+            app_settings: app_settings.unwrap_or_default(), capture_backend_draft: None,
             update_root: layout.root.clone(), update_source: source.unwrap_or_default(), show_update_source: false,
             revision: update::revision(&layout), worker: Worker::new(layout, true), online: false,
             updating: false, confirm_update: false, message: "正在初始化任务运行环境…".into(),
             restart_required: false,
             deleting: false,
-            error: source_error,
+            error: settings_error,
             configs: vec![], selected: String::new(), task: "Script".into(), menu: Value::Null,
             translations: Value::Null, groups: Value::Null, editor: editor::Editor::default(),
             pending_action: None, show_help: true, workspace_tab: ui::WorkspaceTab::Settings,

@@ -30,7 +30,7 @@ pub(super) fn execute(request: &Value, payload: &[u8]) -> Result<(Value, Vec<u8>
     result.map(|data| (json!({"ok":true}), data)).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
     let (mut file, temp) = loop {
         let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);

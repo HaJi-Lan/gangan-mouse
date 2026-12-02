@@ -6,7 +6,7 @@ mod ctc;
 mod vision;
 mod preprocess;
 mod scheduler;
-mod config_file;
+pub(crate) mod config_file;
 #[cfg(windows)]
 mod wgc;
 #[cfg(windows)]

@@ -260,7 +260,8 @@ impl Desktop {
         else if let Some(config) = self.editor.take_start() {
             self.pending_action = Some("start".into());
             self.message = "正在启动配置…".into();
-            self.worker.request(json!({"command":"start","config":config}));
+            self.worker.request(json!({"command":"start","config":config,
+                "capture_backend":self.app_settings.capture_backend.as_str()}));
         }
     }
     fn save(&mut self, start: bool) {
@@ -460,7 +461,8 @@ impl Desktop {
             self.error = None;
             self.message = "正在调整桌面窗口尺寸…".into();
             self.pending_action = Some("select_desktop_window".into());
-            self.worker.request(json!({"command":"select_desktop_window","config":self.selected,"target":next_target}));
+            self.worker.request(json!({"command":"select_desktop_window","config":self.selected,"target":next_target,
+                "capture_backend":self.app_settings.capture_backend.as_str()}));
         }
     }
     fn task_navigation(&mut self, ui: &mut egui::Ui, compact: bool) {
@@ -688,6 +690,10 @@ impl eframe::App for Desktop {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.menu_button("更多", |ui| {
                         ui.label(format!("版本 {}", self.revision)); ui.separator();
+                        if ui.button("全局设置").clicked() {
+                            self.capture_backend_draft = Some(self.app_settings.capture_backend);
+                            ui.close_menu();
+                        }
                         if self.editor.total() > 0 { ui.label("请先保存或撤销未保存的修改"); }
                         if ui.add_enabled(!self.busy() && !self.mouse_sync_active() && self.editor.total() == 0, egui::Button::new("更新软件")).clicked() {
                             self.confirm_update = true;
@@ -764,6 +770,40 @@ impl eframe::App for Desktop {
                 self.settings_panel(ui);
             }
         });
+        if let Some(mut backend) = self.capture_backend_draft {
+            use crate::app_settings::{AppSettings, CaptureBackend};
+            let mut open = true;
+            let mut close = false;
+            egui::Window::new("全局设置").open(&mut open).collapsible(false).resizable(false)
+                .default_width(400.0).show(ctx, |ui| {
+                ui.strong("脚本截图模式");
+                ui.radio_value(&mut backend, CaptureBackend::Gdi, "GDI（默认）");
+                ui.add(egui::Label::new("直接使用 Rust GDI 获取游戏窗口画面。").wrap());
+                ui.radio_value(&mut backend, CaptureBackend::Auto, "自动（WGC 优先）");
+                ui.add(egui::Label::new("优先使用 Windows 图形捕获（WGC）。系统不支持 WGC 或暂时取不到画面时，自动回退到 GDI。").wrap());
+                if backend == CaptureBackend::Wgc {
+                    ui.small("当前通过环境变量启用了仅 WGC 模式。");
+                }
+                ui.add_space(6.0);
+                ui.add(egui::Label::new("保存后对所有配置下次启动时生效。运行预览继续使用 GDI。").wrap());
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(backend != CaptureBackend::Wgc, egui::Button::new("保存")).clicked() {
+                        let settings = AppSettings { capture_backend: backend };
+                        match settings.save(&self.update_root) {
+                            Ok(()) => {
+                                self.app_settings = settings;
+                                self.error = None;
+                                self.message = "全局设置已保存，下次启动配置时生效".into();
+                                close = true;
+                            }
+                            Err(error) => self.error = Some(error),
+                        }
+                    }
+                    if ui.button("取消").clicked() { close = true; }
+                });
+            });
+            self.capture_backend_draft = (open && !close).then_some(backend);
+        }
         if self.show_update_source {
             let mut open = true;
             let mut close = false;
