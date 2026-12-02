@@ -26,6 +26,11 @@ def github_api(endpoint, *options):
     return json.loads(subprocess.check_output(['gh', 'api', endpoint, *options]))
 
 
+def github_release_assets(github_repo, release_id):
+    pages = github_api(f'{github_repo}/releases/{release_id}/assets?per_page=100', '--paginate', '--slurp')
+    return [asset for page in pages for asset in page if asset['state'] == 'uploaded']
+
+
 def require_success(response, operation):
     if not response.ok:
         raise RuntimeError(f'{operation} failed (HTTP {response.status_code}).')
@@ -104,7 +109,7 @@ def acquire_asset(asset, github_repo, path):
         raise RuntimeError(f'Incomplete download for {asset["name"]}.')
 
 
-def sync_asset(client, repo, release_id, github_repo, asset, existing):
+def sync_asset(client, repo, release_id, github_repo, asset, existing, *, rotating_release_id=None):
     name, size = asset['name'], asset['size']
     if Path(name).name != name or name in {'', '.', '..'}:
         raise ValueError(f'Invalid release attachment name {name!r}.')
@@ -117,7 +122,17 @@ def sync_asset(client, repo, release_id, github_repo, asset, existing):
     with TemporaryDirectory(prefix='gitee-release-') as directory:
         work = Path(directory)
         original = work / name
-        acquire_asset(asset, github_repo, original)
+        try:
+            acquire_asset(asset, github_repo, original)
+        except subprocess.CalledProcessError:
+            if rotating_release_id is None:
+                raise
+            # Windows publishing can prune a build while its mirror is still running.
+            current_assets = github_release_assets(github_repo, rotating_release_id)
+            if any(current['id'] == asset['id'] for current in current_assets):
+                raise
+            print(f'Skipping {name} because GitHub removed the attachment.', flush=True)
+            return
         with original.open('rb') as source:
             for index, part in enumerate(parts):
                 if part in existing:
@@ -141,8 +156,7 @@ def main():
     release = github_api(f'{github_repo}/releases/tags/{quote(tag, safe="")}')
     if release['draft']:
         raise ValueError(f'Release {tag} is still a draft.')
-    pages = github_api(f'{github_repo}/releases/{release["id"]}/assets?per_page=100', '--paginate', '--slurp')
-    assets = [asset for page in pages for asset in page if asset['state'] == 'uploaded']
+    assets = github_release_assets(github_repo, release['id'])
 
     with requests.Session() as session:
         user = session.get(f'{GITEE_API}/user', params={'access_token': token}, timeout=30)
@@ -158,8 +172,10 @@ def main():
         existing = list_attachment_names(session, f'{url}/{release_id}/attach_files', token)
 
     client = Gitee(owner, token)
+    rotating_release_id = release['id'] if tag == 'desktop-builds' else None
     for asset in assets:
-        sync_asset(client, repo, release_id, github_repo, asset, existing)
+        sync_asset(client, repo, release_id, github_repo, asset, existing,
+                   rotating_release_id=rotating_release_id)
 
 
 if __name__ == '__main__':
