@@ -66,3 +66,13 @@ jobs:
           $files = @(Get-ChildItem desktop-assets -File | ForEach-Object { $_.FullName })
           gh release upload desktop-builds @files --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Cannot publish precompiled updates.' }
+
+  sync-gitee:
+    needs: windows
+    uses: ./.github/workflows/sync-gitee-release.yml
+    permissions:
+      contents: read
+    with:
+      tag: desktop-builds
+    secrets:
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
