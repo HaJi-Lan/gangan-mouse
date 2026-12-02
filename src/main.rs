@@ -70,7 +70,7 @@ impl Desktop {
         let source_error = source.as_ref().err().cloned();
         Self {
             update_root: layout.root.clone(), update_source: source.unwrap_or_default(), show_update_source: false,
-            revision: update::revision(&layout), worker: Worker::new(layout), online: false,
+            revision: update::revision(&layout), worker: Worker::new(layout, true), online: false,
             updating: false, confirm_update: false, message: "正在初始化任务运行环境…".into(),
             restart_required: false,
             deleting: false,
@@ -198,7 +198,7 @@ impl Desktop {
 
 
 fn check(layout: Layout) -> Result<(), String> {
-    let worker = Worker::new(layout);
+    let worker = Worker::new(layout, false);
     let until = Instant::now() + Duration::from_secs(60);
     while Instant::now() < until {
         let event = worker.events.recv_timeout(Duration::from_secs(1));

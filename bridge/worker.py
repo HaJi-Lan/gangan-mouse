@@ -39,7 +39,7 @@ def run_task(root, name, emit):
 
 
 class Runtime:
-    def __init__(self, root, emit):
+    def __init__(self, root, emit, serve_annotator=False):
         self.root = str(Path(root).resolve())
         os.chdir(self.root)
         sys.path.insert(0, self.root)
@@ -54,6 +54,15 @@ class Runtime:
         self.allowed_tasks = {convert_to_underscore(task) for tasks in self.menu.values() for task in tasks}
         self.emit = emit
         self.processes = {}
+        self.annotator = None
+        if serve_annotator:
+            try:
+                self.annotator = subprocess.Popen(
+                    [sys.executable, '-u', str(Path(__file__).with_name('annotator_server.py'))],
+                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                )
+            except OSError as exc:
+                self.emit(dict(event='log', text=f'OAS Web 标注工具启动失败：{exc}'))
 
     def config(self, name):
         self.check_name(name)
@@ -217,6 +226,9 @@ class Runtime:
                 self.emit(dict(event='log', config=name, text=f'任务进程结束，退出码 {code}'))
 
     def close(self):
+        if self.annotator is not None:
+            # The service watches this pipe and shuts down when it reaches EOF.
+            self.annotator.stdin.close()
         for name in list(self.processes):
             self.stop(name)
         if self.native_config is not None:
@@ -227,12 +239,19 @@ class Runtime:
         ocr = sys.modules.get('module.ocr.rpc')
         if ocr is not None:
             ocr.shutdown_ocr_server()
+        if self.annotator is not None:
+            try:
+                self.annotator.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.annotator.kill()
+                self.annotator.wait()
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', required=True)
     parser.add_argument('--task')
+    parser.add_argument('--annotator', action='store_true')
     args = parser.parse_args()
     protocol = sys.stdout
     sys.stdout = sys.stderr
@@ -246,7 +265,7 @@ def main():
         if args.task:
             run_task(args.root, args.task, emit)
             return 0
-        runtime = Runtime(args.root, emit)
+        runtime = Runtime(args.root, emit, args.annotator)
         emit(dict(event='ready', protocol=1))
         incoming = queue.Queue()
 

@@ -52,13 +52,16 @@ struct Bridge {
     _job: Job,
 }
 impl Bridge {
-    fn spawn(layout: &Layout, tx: Sender<Value>) -> Result<Self, String> {
+    fn spawn(layout: &Layout, tx: Sender<Value>, serve_annotator: bool) -> Result<Self, String> {
         let mut command = Command::new(&layout.python);
         hide(&mut command).arg("-u").arg(&layout.bridge).arg("--root").arg(&layout.upstream)
             .current_dir(&layout.upstream).env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1")
             .env(crate::task_catalog::ENVIRONMENT, crate::task_catalog::SOURCE)
             .env("GANGAN_NATIVE_EXE", std::env::current_exe().map_err(|e| e.to_string())?)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if serve_annotator {
+            command.arg("--annotator");
+        }
         let mut child = command.spawn().map_err(|e| e.to_string())?;
         #[cfg(windows)]
         let job = match Job::attach(&child) {
@@ -113,12 +116,12 @@ pub struct Worker {
     thread: Option<thread::JoinHandle<()>>,
 }
 impl Worker {
-    pub fn new(layout: Layout) -> Self {
+    pub fn new(layout: Layout, serve_annotator: bool) -> Self {
         let (tx, rx) = mpsc::channel();
         let (events_tx, events) = mpsc::channel();
         let thread = thread::spawn(move || {
             let catalog = crate::task_catalog::TaskCatalog::bundled();
-            let start = |tx: &Sender<Value>| match Bridge::spawn(&layout, tx.clone()) {
+            let start = |tx: &Sender<Value>| match Bridge::spawn(&layout, tx.clone(), serve_annotator) {
                 Ok(bridge) => Some(bridge),
                 Err(error) => { let _ = tx.send(json!({"event":"fatal","error":error})); None }
             };
