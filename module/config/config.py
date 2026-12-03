@@ -214,6 +214,16 @@ class Config(ConfigState, ConfigManual, ConfigWatcher, ConfigMenu):
 
         self.pending_task = pending_task
         self.waiting_task = waiting_task
+        self._prioritize_souls_tidy()
+
+    def _prioritize_souls_tidy(self):
+        requested_at = self.model.souls_tidy.overflow_requested_at
+        if requested_at is None:
+            return
+        self.pending_task.insert(0, Function(
+            'souls_tidy', {'scheduler': {'enable': True, 'next_run': requested_at, 'priority': 0}}))
+        # Restart may need to restore the client before cleanup can navigate.
+        self.pending_task.sort(key=lambda task: task.command != 'Restart')
 
     def get_next(self) -> Function:
         """
@@ -273,6 +283,13 @@ class Config(ConfigState, ConfigManual, ConfigWatcher, ConfigMenu):
         :return:
         """
         task = convert_to_underscore(task)
+        if task == 'souls_tidy':
+            self.reload()
+            if self.model.souls_tidy.overflow_requested_at is None:
+                self.model.souls_tidy.overflow_requested_at = datetime.now().replace(microsecond=0)
+                self.save()
+                logger.info('御魂溢出，已加入御魂整理任务')
+            return True
         if self.model.deep_get(self.model, keys=f'{task}.scheduler.next_run') is None:
             raise ScriptError(f"Task to call: `{task}` does not exist in user config")
 

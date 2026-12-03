@@ -66,8 +66,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Desktop regression tests failed.' }
           python scripts/collect_rust_notices.py --check
           if ($LASTEXITCODE -ne 0) { throw 'Dependency license notices are outdated.' }
-          & (Join-Path $env:RUNTIME_BASE 'toolkit/python.exe') -m unittest discover -s tests -p test_release_update.py
-          if ($LASTEXITCODE -ne 0) { throw 'Release download regression tests failed.' }
       - name: Build and verify the Windows base ZIP
         shell: pwsh
         run: |

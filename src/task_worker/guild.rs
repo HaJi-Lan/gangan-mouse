@@ -1,9 +1,6 @@
 use super::{Action, BattleProgress, Result, SoulSettings, TaskIo};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::{
-    io::{BufRead, Write},
-    time::{Duration, Instant},
-};
+use std::io::{BufRead, Write};
 
 mod dokan;
 
@@ -38,9 +35,6 @@ pub(super) enum Step {
     FightRetreat,
     RetreatReward,
     PlanRetreat { days: u8 },
-    PlanMonitor { days: u8 },
-    ReadNotice,
-    TriggerNotice { keyword: String },
     Dokan { action: dokan::Step },
 }
 
@@ -68,7 +62,6 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>, command: &str) ->
         "RyouToppa" => toppa(io),
         "AbyssShadows" => abyss(io),
         "DemonRetreat" => retreat(io),
-        "GuildActivityMonitor" => monitor(io),
         "Dokan" => dokan::run(io),
         _ => Err(format!("Unsupported guild task: {command}").into()),
     }
@@ -304,46 +297,4 @@ fn retreat<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     } else {
         schedule(io, false, true)
     }
-}
-
-#[derive(Deserialize)]
-struct MonitorSettings {
-    weekdays: Vec<u8>,
-    today: u8,
-    ocr: bool,
-    duration: f64,
-    interval: f64,
-}
-
-fn monitor<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
-    let settings: MonitorSettings = io.call(Action::Settings)?;
-    let days = settings.weekdays.iter()
-        .map(|&day| if day > settings.today { day - settings.today } else { day + 7 - settings.today })
-        .min();
-    let Some(days) = days else {
-        io.log("warning", "No valid guild activity monitor weekdays")?;
-        return Ok(());
-    };
-    step::<(), _, _>(io, Step::PlanMonitor { days })?;
-    if !settings.weekdays.contains(&settings.today) {
-        return Ok(());
-    }
-    goto(io, "main")?;
-    let start = Instant::now();
-    let (initial_time, initial_keyword): (f64, String) = step(io, Step::ReadNotice)?;
-    let mut last_mark = None;
-    while start.elapsed().as_secs_f64() <= settings.duration {
-        if last_mark.is_none_or(|at: Instant| at.elapsed() > Duration::from_secs(280)) {
-            mark(io, Some("PAUSE"), true)?;
-            last_mark = Some(Instant::now());
-        }
-        io.screenshot()?;
-        let (timestamp, keyword): (f64, String) = step(io, Step::ReadNotice)?;
-        let changed = if settings.ocr { keyword != initial_keyword } else { timestamp > initial_time };
-        if !keyword.is_empty() && changed {
-            return step(io, Step::TriggerNotice { keyword });
-        }
-        io.call::<()>(Action::Sleep { seconds: settings.interval })?;
-    }
-    Ok(())
 }

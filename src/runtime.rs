@@ -111,9 +111,8 @@ impl Drop for Bridge {
 
 pub enum Work {
     Request(Value),
-    CheckUpdate(crate::update::Source, bool, Sender<Result<Option<crate::update::UpdatePlan>, String>>),
+    CheckUpdate(crate::update::Source, Sender<Result<Option<crate::update::UpdatePlan>, String>>),
     InstallUpdate(crate::update::UpdatePlan),
-    Restart,
     Quit,
 }
 pub struct Worker {
@@ -148,7 +147,6 @@ impl Worker {
                 };
                 match work {
                     Work::Quit => break,
-                    Work::Restart => { bridge.take(); bridge = start(&events_tx); }
                     Work::Request(value) => {
                         if let Some(response) = catalog.rejection(&value) {
                             let _ = events_tx.send(response);
@@ -164,10 +162,10 @@ impl Worker {
                             let _ = events_tx.send(event);
                         }
                     }
-                    Work::CheckUpdate(source, use_release, result) => {
+                    Work::CheckUpdate(source, result) => {
                         let layout = layout.clone();
                         thread::spawn(move || {
-                            let _ = result.send(crate::update::check(&layout, &source, use_release));
+                            let _ = result.send(crate::update::check(&layout, &source));
                         });
                     }
                     Work::InstallUpdate(plan) => {

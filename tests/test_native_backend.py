@@ -168,8 +168,9 @@ try:
     model = config_module.ConfigModel()
     removed_activities = {'Quiz', 'KittyShop', 'DyeTrials', 'BudokaiTournament', 'FloatParade'}
     from module.config.utils import convert_to_underscore
-    for task in ('exploration', 'realm_raid', 'memory_scrolls', 'orochi', 'restart', 'sougenbi', 'fallen_sun',
-                 *(convert_to_underscore(name) for name in removed_activities)):
+    for name in removed_activities:
+        assert not hasattr(model, convert_to_underscore(name))
+    for task in ('exploration', 'realm_raid', 'memory_scrolls', 'orochi', 'restart', 'sougenbi', 'fallen_sun'):
         scheduler = getattr(model, task).scheduler
         scheduler.enable = True
         scheduler.next_run = '2001-01-01 02:00:00'

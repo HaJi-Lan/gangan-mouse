@@ -722,7 +722,7 @@ def load_native_task(command, executable, features, original_load, name, path):
             pass
     elif 'guild' in features and command in (
         'KekkaiUtilize', 'KekkaiActivation', 'RyouToppa', 'AbyssShadows',
-        'DemonRetreat', 'GuildActivityMonitor', 'Dokan',
+        'DemonRetreat', 'Dokan',
     ):
         from native_guild import GuildTask
 

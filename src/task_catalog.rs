@@ -67,8 +67,8 @@ mod tests {
     #[test]
     fn current_scope_includes_restored_and_scroll_tasks_only_once() {
         let catalog = TaskCatalog::bundled();
-        assert_eq!(catalog.keys.len(), 27);
-        for task in ["Dokan", "RyouToppa", "GuildActivityMonitor", "HeroTest", "MemoryScrolls", "RealmRaid"] {
+        assert_eq!(catalog.keys.len(), 26);
+        for task in ["Dokan", "RyouToppa", "HeroTest", "MemoryScrolls", "RealmRaid"] {
             assert!(catalog.allows(task));
             assert!(catalog.allows(&config_key(task)));
         }
@@ -84,7 +84,7 @@ mod tests {
         let catalog = TaskCatalog::bundled();
         for task in ["DailyTrifles", "WeeklyTrifles", "FindJade", "FloatParade", "Quiz", "KittyShop",
                 "DyeTrials", "BudokaiTournament", "CollectiveMissions", "Hunt", "GuildBanquet",
-                "FutureUpstreamTask"] {
+                "GuildActivityMonitor", "FutureUpstreamTask"] {
             assert!(!catalog.allows(task));
             assert!(!catalog.allows(&config_key(task)));
             let rejected = catalog.rejection(&json!({"command":"set", "task":task, "id":17})).unwrap();
@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn names_match_upstream_configuration_keys() {
-        for (name, key) in [("RealmRaid", "realm_raid"), ("GuildActivityMonitor", "guild_activity_monitor"),
+        for (name, key) in [("RealmRaid", "realm_raid"),
                 ("OCRTask", "ocr_task"), ("Task2", "task_2"), ("realm_raid", "realm_raid")] {
             assert_eq!(config_key(name), key);
         }

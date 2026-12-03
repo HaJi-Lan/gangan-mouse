@@ -114,6 +114,7 @@ console_hdlr = RichHandler(
     tracebacks_width=160
 )
 console_hdlr.setFormatter(console_formatter)
+console_hdlr.handleError = empty_function
 logger.addHandler(console_hdlr)
 
 
@@ -264,11 +265,16 @@ def _get_renderables(
 
 def print(*objects: ConsoleRenderable, **kwargs):
     for hdlr in logger.handlers:
-        if isinstance(hdlr, FlutterHandler):
-            for renderable in _get_renderables(hdlr.console, *objects, **kwargs):
-                hdlr.console.file._func(str(renderable))
-        elif isinstance(hdlr, RichHandler):
-            hdlr.console.print(*objects)
+        try:
+            if isinstance(hdlr, FlutterHandler):
+                for renderable in _get_renderables(hdlr.console, *objects, **kwargs):
+                    hdlr.console.file._func(str(renderable))
+            elif isinstance(hdlr, RichHandler):
+                hdlr.console.print(*objects)
+        except Exception as error:
+            if not getattr(logger, 'console_error', False):
+                logger.console_error = True
+                logger.warning(f'Console output is unavailable: {error!r}')
 
 
 class GuiRule(Rule):

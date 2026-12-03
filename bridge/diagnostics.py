@@ -2,19 +2,27 @@
 from datetime import datetime
 from pathlib import Path
 import json
-import re
 import subprocess
 import zipfile
 import uuid
 import math
 import shutil
 
+from config_names import valid_config_name
+
+
+def _write_frame(cv2, path, image):
+    # OpenCV's Windows filename handling may reject Chinese profile names.
+    success, encoded = cv2.imencode('.png', image)
+    if success:
+        path.write_bytes(encoded.tobytes())
+
 
 def save_counter_frame(task, rule):
     import cv2
     root = Path('log/ocr')
     config = str(getattr(task.config, 'config_name', 'unknown'))
-    if not re.fullmatch(r'[A-Za-z0-9_-]+', config):
+    if not valid_config_name(config):
         config = 'unknown'
     directory = root / config
     directory.mkdir(parents=True, exist_ok=True)
@@ -22,7 +30,7 @@ def save_counter_frame(task, rule):
     left, top = max(0, x - 12), max(0, y - 12)
     image = rule.crop(task.device.image, (left, top, w + 24, h + 24))
     filename = datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '.png'
-    cv2.imwrite(str(directory / filename), image)
+    _write_frame(cv2, directory / filename, image)
     for path in sorted(directory.glob('*.png'), key=lambda p: p.stat().st_mtime, reverse=True)[20:]:
         path.unlink(missing_ok=True)
 
@@ -30,13 +38,13 @@ def save_counter_frame(task, rule):
 def save_counter_failure(task, rule, crop, text, score, roi):
     import cv2
     config = str(getattr(task.config, 'config_name', 'unknown'))
-    if not re.fullmatch(r'[A-Za-z0-9_-]+', config):
+    if not valid_config_name(config):
         config = 'unknown'
     root = Path('log/ocr-failures') / config
     directory = root / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     directory.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(directory / 'screen.png'), task.device.image)
-    cv2.imwrite(str(directory / 'counter.png'), crop)
+    _write_frame(cv2, directory / 'screen.png', task.device.image)
+    _write_frame(cv2, directory / 'counter.png', crop)
     comparisons = []
     # Compare entrance UI templates to the exact failed frame. Numeric OCR
     # uses an ONNX model, not digit PNG templates; report its raw prediction.
@@ -66,7 +74,7 @@ def save_counter_failure(task, rule, crop, text, score, roi):
 
 
 def export_logs(runtime, app_root, name):
-    if not re.fullmatch(r'[A-Za-z0-9_-]+', name):
+    if not valid_config_name(name):
         raise ValueError('配置名称无效')
     runtime, app_root = Path(runtime).resolve(), Path(app_root).resolve()
     output = app_root / 'runtime/diagnostics'

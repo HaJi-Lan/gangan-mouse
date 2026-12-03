@@ -1,14 +1,5 @@
 [
   {
-    "itemName": "npc_common",
-    "imageName": "l104_npc_common.png",
-    "roiFront": "718,232,36,40",
-    "roiBack": "684,208,100,100",
-    "method": "Template matching",
-    "threshold": 0.8,
-    "description": "description"
-  },
-  {
     "itemName": "npc_fire",
     "imageName": "l104_npc_fire.png",
     "roiFront": "1129,585,100,100",

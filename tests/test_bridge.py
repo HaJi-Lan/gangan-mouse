@@ -56,7 +56,7 @@ class Script:
         guild = [task for task in ConfigMenu().gui_menu_list['Guild']
                  if task != 'RealmRaid' and task not in removed]
         assert not config.model.hero_test.scheduler.enable
-        for key in [*(convert_to_underscore(task) for task in removed + guild), 'hero_test', 'orochi']:
+        for key in [*(convert_to_underscore(task) for task in guild), 'hero_test', 'orochi']:
             object.__setattr__(getattr(config.model, key).scheduler, 'enable', True)
         config.update_scheduler()
         scheduled = {task.command for task in config.pending_task + config.waiting_task}
@@ -145,7 +145,7 @@ class Script:
         self.assertNotIn('Weekly Task', result['data']['menu'])
         self.assertEqual(set(result['data']['menu']['Guild']),
                          {'KekkaiUtilize', 'KekkaiActivation', 'RyouToppa', 'Dokan',
-                          'AbyssShadows', 'DemonRetreat', 'GuildActivityMonitor'})
+                          'AbyssShadows', 'DemonRetreat'})
         tasks = [task for category in result['data']['menu'].values() for task in category]
         for task in ('FindJade', 'FloatParade'):
             self.assertNotIn(task, tasks)
@@ -183,9 +183,6 @@ class Script:
                                      {'layer', 'skill_mode', 'limit_time', 'limit_count'})
                     self.assertEqual([field['name'] for field in result['data']['groups']['general_battle']],
                                      ['lock_team_enable', 'random_click_swipt_enable'])
-                if task == 'GuildActivityMonitor':
-                    self.assertEqual({field['name'] for field in result['data']['groups']['guild_activity']},
-                                     {'Dokan', 'AbyssShadows', 'DemonRetreat'})
 
     def test_total_scroll_duration_is_shared_and_exploration_limits_hidden(self):
         for task in ('Exploration', 'MemoryScrolls'):
@@ -236,26 +233,16 @@ class Script:
                 generated.write_bytes(content)
 
     def test_removed_tasks_cannot_be_loaded_or_reenabled(self):
-        # Read upstream category definitions without importing the live runtime.
-        import ast
-        tree = ast.parse((UPSTREAM / 'module/config/config_menu.py').read_text('utf-8'))
-        removed = ['FindJade', 'FloatParade', 'Quiz', 'KittyShop', 'DyeTrials', 'BudokaiTournament',
-                   'CollectiveMissions', 'Hunt', 'GuildBanquet']
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Assign) and isinstance(node.value, ast.List):
-                for target in node.targets:
-                    if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) and target.slice.value in ('Daily Task', 'Weekly Task'):
-                        removed.extend(ast.literal_eval(node.value))
-        removed = [task for task in removed if task != 'RealmRaid']
+        removed = ['DailyTrifles', 'AutoCheckinBigGod', 'WeeklyTrifles', 'FindJade', 'FloatParade',
+                   'Quiz', 'KittyShop', 'DyeTrials', 'BudokaiTournament', 'CollectiveMissions',
+                   'Hunt', 'GuildBanquet', 'OrochiMoans', 'GuildActivityMonitor']
         for task in removed:
             with self.subTest(task=task):
                 self.assertFalse(self.request('schema', config='oas1', task=task)['ok'])
                 self.assertFalse(self.request('set', config='oas1', task=task, group='scheduler', argument='enable', value=True)['ok'])
-        self.assertFalse(self.request('set', config='oas1', task='GuildActivityMonitor',
-                                      group='guild_activity', argument='GuildBanquet', value=True)['ok'])
 
     def test_guild_task_switches_can_be_saved_and_reloaded(self):
-        name = self.request('create')['data']['selected']
+        name = self.request('create', config='guild-config')['data']['selected']
         guild = self.request('hello')['data']['menu']['Guild']
         for task in guild:
             with self.subTest(task=task):
@@ -277,11 +264,13 @@ class Script:
         template = json.loads(template_content)
         template['restart'].pop('scheduler')
         template['exploration']['scheduler']['enable'] = True
+        template['daily_trifles'] = {'scheduler': {'enable': True}}
         template_content_for_create = json.dumps(template).encode('utf-8')
         template_path.write_bytes(template_content_for_create)
         self.addCleanup(template_path.write_bytes, template_content)
 
-        name = self.request('create')['data']['selected']
+        name = self.request('create', config='御魂-1')['data']['selected']
+        self.assertEqual(name, '御魂-1')
         schema = self.request('schema', config=name, task='Script')
         self.assertTrue(schema['ok'], schema)
         self.assertTrue(schema['data']['desktop_enabled'])
@@ -291,6 +280,8 @@ class Script:
         saved = json.loads((self.fixture / f'config/{name}.json').read_text('utf-8'))
         self.assertIs(saved['restart']['scheduler']['enable'], False)
         self.assertIs(saved['exploration']['scheduler']['enable'], False)
+        self.assertEqual(saved['config_name'], name)
+        self.assertNotIn('daily_trifles', saved)
 
         result = self.request('set', config=name, task='Script', group='desktop',
                               argument='game_path', value='C:/Games/Onmyoji')
@@ -308,7 +299,7 @@ class Script:
                 'optimization': {'close_emulator_wait_duration': '00:15:00', 'emulator_startup_lead_time': '00:03:00'},
             },
             'guild_activity_monitor': {
-                'guild_activity_monitor_combat_time': {'use_ocr': False, 'detection_interval': 4},
+                'scheduler': {'enable': True, 'next_run': '2023-01-01 00:00:00'},
             },
             'hyakkiyakou': {
                 'scheduler': {'enable': True, 'priority': 3},
@@ -321,10 +312,10 @@ class Script:
         self.assertTrue(schema['desktop_enabled'])
         self.assertEqual(schema['window_target'], 'previous target')
         self.assertTrue(schema['task_switches']['Hyakkiyakou'])
+        self.assertNotIn('GuildActivityMonitor', schema['task_switches'])
         self.assertNotIn('device', schema['groups'])
         for task, group, field, value in (
             ('Script', 'desktop', 'enable', False),
-            ('GuildActivityMonitor', 'guild_activity_monitor_combat_time', 'use_ocr', False),
             ('Hyakkiyakou', 'debug_config', 'hya_control_method', 'minitouch'),
         ):
             schema = self.request('schema', config=name, task=task)['data']
@@ -343,9 +334,7 @@ class Script:
         optimization = saved['script']['optimization']
         self.assertEqual(optimization['close_client_wait_duration'], '00:15:00')
         self.assertEqual(optimization['client_startup_lead_time'], '00:03:00')
-        monitor = saved['guild_activity_monitor']['guild_activity_monitor_combat_time']
-        self.assertNotIn('use_ocr', monitor)
-        self.assertEqual(monitor['detection_interval'], 4)
+        self.assertNotIn('guild_activity_monitor', saved)
         hya = saved['hyakkiyakou']
         self.assertTrue(hya['scheduler']['enable'])
         self.assertEqual(hya['scheduler']['priority'], 3)
@@ -353,7 +342,7 @@ class Script:
         self.assertNotIn('hya_control_method', hya['debug_config'])
 
     def test_collection_shares_exploration_and_raid_settings(self):
-        name = self.request('create')['data']['selected']
+        name = self.request('create', config='validation-config')['data']['selected']
         groups = self.request('schema', config=name, task='MemoryScrolls')['data']['groups']
         self.assertNotIn('memory_scrolls_config', groups)
         self.assertNotIn('memory_scrolls_finish', groups)
@@ -391,11 +380,12 @@ class Script:
         self.assertEqual(result['id'], 'save-test')
 
     def test_delete_without_backup_stops_its_task(self):
-        name = self.request('create')['data']['selected']
+        name = self.request('create', config='delete-config')['data']['selected']
         source = self.fixture / f'config/{name}.json'
         started = self.request('start', config=name)
         self.assertTrue(started['ok'], started)
         pid = started['data']['pid']
+        self.assertFalse(self.request('rename', config=name, new_name='running-rename')['ok'])
         result = self.request('delete', config=name)
         self.assertTrue(result['ok'], result)
         self.assertFalse(source.exists())
@@ -406,14 +396,59 @@ class Script:
         self.assertTrue((self.fixture / 'config/oas1.json').exists())
 
     def test_delete_rejects_missing_and_traversal(self):
-        for name in ['does_not_exist', '../outside']:
+        for name in ['does_not_exist', '../outside', 'template', 'TEMPLATE']:
             with self.subTest(name=name):
                 self.assertFalse(self.request('delete', config=name)['ok'])
         self.assertTrue((self.fixture / 'config/template.json').exists())
 
+    def test_copy_uses_saved_settings_and_starts_idle(self):
+        source = 'source-config'
+        duplicate = '源配置-副本'
+        self.assertTrue(self.request('create', config=source)['ok'])
+        path = self.fixture / f'config/{source}.json'
+        settings = json.loads(path.read_text('utf-8'))
+        settings['realm_raid']['scheduler']['enable'] = True
+        settings['script']['desktop']['window_target'] = '123:456:789'
+        settings['running_task'] = 'RealmRaid'
+        path.write_text(json.dumps(settings), encoding='utf-8')
+        original = path.read_bytes()
+        for invalid in ('oas1', 'SOURCE-CONFIG', 'template', '../escape'):
+            self.assertFalse(self.request('copy', config=source, new_name=invalid)['ok'])
+        self.assertFalse(self.request('copy', config='template', new_name=duplicate)['ok'])
+        self.assertFalse(self.request('copy', config='missing', new_name=duplicate)['ok'])
+
+        copied = self.request('copy', config=source, new_name=duplicate)
+        self.assertTrue(copied['ok'], copied)
+        self.assertEqual(copied['data']['selected'], duplicate)
+        self.assertIn(source, copied['data']['configs'])
+        self.assertIn(duplicate, copied['data']['configs'])
+        self.assertEqual(path.read_bytes(), original)
+        saved = json.loads((self.fixture / f'config/{duplicate}.json').read_text('utf-8'))
+        self.assertEqual(saved, dict(settings, config_name=duplicate, running_task=''))
+        self.assertFalse(self.request('copy', config=source, new_name=duplicate)['ok'])
+
+    def test_rename_keeps_saved_settings_and_rejects_collisions(self):
+        name = self.request('create', config='账号一')['data']['selected']
+        self.assertTrue(self.request('set', config=name, task='RealmRaid', group='scheduler',
+                                     argument='enable', value=True)['ok'])
+        source = self.fixture / f'config/{name}.json'
+        saved = source.read_bytes()
+        for invalid in ('oas1', 'OAS1', 'template', '../escape', 'CON'):
+            self.assertFalse(self.request('rename', config=name, new_name=invalid)['ok'])
+            self.assertFalse(self.request('create', config=invalid)['ok'])
+        renamed = self.request('rename', config=name, new_name='账号二')
+        self.assertTrue(renamed['ok'], renamed)
+        self.assertEqual(renamed['data']['selected'], '账号二')
+        self.assertFalse(source.exists())
+        self.assertNotIn(name, renamed['data']['configs'])
+        self.assertEqual((self.fixture / 'config/账号二.json').read_bytes(), saved)
+        schema = self.request('schema', config='账号二', task='Script')
+        self.assertTrue(schema['data']['task_switches']['RealmRaid'])
+
     @unittest.skipUnless(sys.platform == 'win32', 'requires Win32 windows')
     def test_desktop_window_switch_restarts_task_and_rejects_stale_target(self):
-        names = [self.request('create')['data']['selected'] for _ in range(2)]
+        names = [self.request('create', config=name)['data']['selected']
+                 for name in ('window-1', 'window-2')]
         first_name, other_name = names
         for name in names:
             self.addCleanup(self.request, 'delete', config=name)
@@ -495,7 +530,7 @@ PumpMessages()
         self.assertEqual(size(second_hwnd), (1280, 720))
         self.assertFalse(psutil.pid_exists(started['data']['pid']))
         task_processes = [child for child in psutil.Process(self.process.pid).children()
-                          if child.cmdline()[-2:] == ['--task', first_name]]
+                          if child.cmdline()[-1:] == [f'--task={first_name}']]
         self.assertEqual(len(task_processes), 1)
         self.assertEqual(task_processes[0].environ()['GANGAN_CAPTURE_BACKEND'], 'gdi')
         self.assertTrue(IsWindow(first_hwnd) and IsWindow(second_hwnd))
@@ -546,22 +581,26 @@ PumpMessages()
         self.assertFalse(self.request('select_desktop_window', config=first_name, target=second)['ok'])
         self.assertTrue(IsWindow(first_hwnd))
 
-    def test_y_delete_all_including_template_stays_empty_until_explicit_create(self):
+    def test_y_delete_all_profiles_keeps_template_and_awaits_explicit_create(self):
+        template = self.fixture / 'config/template.json'
+        content = template.read_bytes()
         names = self.request('hello')['data']['configs']
+        self.assertNotIn('template', names)
         for name in names:
             self.assertTrue(self.request('delete', config=name)['ok'])
         self.assertEqual(self.request('hello')['data']['configs'], [])
-        self.assertFalse(list((self.fixture / 'config').glob('*.json')))
+        self.assertEqual(list((self.fixture / 'config').glob('*.json')), [template])
         self.assertFalse(self.request('schema', config='oas1', task='Script')['ok'])
         self.assertEqual(self.request('hello')['data']['configs'], [])
-        self.assertTrue(self.request('create')['ok'])
-        schema = self.request('schema', config='oas1', task='Script')
+        self.assertFalse(self.request('create')['ok'])
+        self.assertTrue(self.request('create', config='my-script')['ok'])
+        schema = self.request('schema', config='my-script', task='Script')
         self.assertTrue(schema['ok'], schema)
         self.assertIn('Restart', schema['data']['task_switches'])
         self.assertFalse(any(schema['data']['task_switches'].values()))
-        saved = json.loads((self.fixture / 'config/oas1.json').read_text('utf-8'))
+        saved = json.loads((self.fixture / 'config/my-script.json').read_text('utf-8'))
         self.assertIs(saved['restart']['scheduler']['enable'], False)
-        self.assertFalse((self.fixture / 'config/template.json').exists())
+        self.assertEqual(template.read_bytes(), content)
 
     def test_bad_request_does_not_crash_worker(self):
         self.assertFalse(self.request('unknown')['ok'])
@@ -593,7 +632,8 @@ PumpMessages()
         self.assertFalse(psutil.pid_exists(pid))
 
     def test_z_shutdown_reaps_active_task(self):
-        result = self.request('start', config='oas1')
+        name = self.request('create', config='shutdown-test')['data']['selected']
+        result = self.request('start', config=name)
         self.assertTrue(result['ok'], result)
         pid = result['data']['pid']
         self.assertTrue(self.request('shutdown')['ok'])

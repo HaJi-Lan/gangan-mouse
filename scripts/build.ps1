@@ -1,4 +1,4 @@
-﻿param([switch]$Release, [switch]$LocalBuild, [string]$StageExe, [string]$BuildLogDir)
+﻿param([switch]$Release, [switch]$LocalBuild)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
@@ -16,7 +16,7 @@ if (-not $LocalBuild) {
 Push-Location $projectRoot
 $taskTranscriptStarted = $false
 try {
-    $taskLogDir = if ($BuildLogDir) { Convert-BuildPath $BuildLogDir } else { Join-Path $projectRoot 'runtime' }
+    $taskLogDir = Join-Path $projectRoot 'runtime'
     New-Item -ItemType Directory -Path $taskLogDir -Force | Out-Null
     Start-Transcript -Path (Join-Path $taskLogDir 'build-latest.log') -Force | Out-Null
     $taskTranscriptStarted = $true
@@ -59,10 +59,6 @@ try {
     $taskTarget = if ($env:CARGO_TARGET_DIR) { Convert-BuildPath $env:CARGO_TARGET_DIR } else { Join-Path $projectRoot 'target' }
     $taskBuildDir = Join-Path $taskTarget $mode
     $taskBuiltExe = Join-Path $taskBuildDir 'GanganMouse.exe'
-    if ($StageExe) {
-        Copy-Item -LiteralPath $taskBuiltExe -Destination (Convert-BuildPath $StageExe)
-        return
-    }
     $taskBundledLoader = Join-Path $projectRoot 'WebView2Loader.dll'
     $taskBuiltLoader = Join-Path $taskBuildDir 'WebView2Loader.dll'
     if (-not (Test-Path -LiteralPath $taskBuiltLoader) -or

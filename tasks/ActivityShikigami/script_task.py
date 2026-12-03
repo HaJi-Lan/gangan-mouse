@@ -214,7 +214,7 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
                 continue
         logger.info('Enter occupation reward screen')  # 进入到占领奖励
         index = 0
-        clicks = [self.I_PASS_5, self.I_PASS_6, self.I_PASS_7, self.I_PASS_8, self.I_PASS_9]
+        clicks = [self.I_PASS_5, self.I_PASS_6, self.I_PASS_7, self.C_FIRE_PASS_8, self.I_PASS_9]
         while 1:
             self.screenshot()
             if self.appear(self.I_CHECK_BATTLE_MAIN):

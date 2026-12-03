@@ -1,4 +1,5 @@
 {
+  "GotoMain": "返回庭院",
   "close_client_wait_duration": "空闲时关闭桌面客户端的阈值",
   "close_client_wait_duration_help": "距离下次任务超过此时长时关闭自动启动的桌面客户端。设为 00:00:00 可禁用。",
   "client_startup_lead_time": "桌面客户端提前启动时间",

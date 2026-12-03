@@ -191,8 +191,8 @@
   {
     "itemName": "flag_2_on",
     "imageName": "gi_flag_2_on.png",
-    "roiFront": "472,82,32,11",
-    "roiBack": "454,74,56,26",
+    "roiFront": "471,128,54,18",
+    "roiBack": "471,128,54,18",
     "method": "Template matching",
     "threshold": 0.8,
     "description": "description"
@@ -304,15 +304,6 @@
     "method": "Template matching",
     "threshold": 0.8,
     "description": "队员默认接受邀请"
-  },
-  {
-    "itemName": "gi_buff",
-    "imageName": "gi_gi_buff.png",
-    "roiFront": "794,38,46,42",
-    "roiBack": "794,38,46,42",
-    "method": "Template matching",
-    "threshold": 0.8,
-    "description": "所有的组队界面都有加成"
   },
   {
     "itemName": "gi_in_room",

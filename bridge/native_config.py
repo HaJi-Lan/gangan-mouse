@@ -2,7 +2,8 @@
 import json
 import os
 from pathlib import Path
-import re
+
+from config_names import valid_config_name
 
 
 def install_native_config(client=None):
@@ -27,7 +28,7 @@ def install_native_config(client=None):
     original_write = ConfigModel.write_json
 
     def read(name):
-        if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name):
+        if not valid_config_name(name):
             return original_read(name)
         directory = Path.cwd() / 'config'
         directory.mkdir(exist_ok=True)
@@ -36,7 +37,7 @@ def install_native_config(client=None):
         return json.loads(content.decode('utf-8'))
 
     def write(name, data):
-        if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name):
+        if not valid_config_name(name):
             return original_write(name, data)
         directory = Path.cwd() / 'config'
         directory.mkdir(exist_ok=True)

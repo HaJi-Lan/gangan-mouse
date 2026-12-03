@@ -27,6 +27,8 @@ def install_runtime_policy(native=None):
     from module.logger import logger
     selected = task_selection()
     allowed = {convert_to_underscore(task) for tasks in selected.values() for task in tasks}
+    scheduled = allowed | {'souls_tidy'}
+    executable = scheduled | {'goto_main'}
     allowed_for_scheduler = sorted(allowed)
     upstream_config = config_module.Config
     cycle_context = {'cycle': None, 'recovery': False}
@@ -43,7 +45,7 @@ def install_runtime_policy(native=None):
                 return
             super().update_scheduler()
             self.pending_task = [task for task in self.pending_task
-                                 if convert_to_underscore(task.command) in allowed]
+                                 if convert_to_underscore(task.command) in scheduled]
             self.waiting_task = [task for task in self.waiting_task
                                  if convert_to_underscore(task.command) in allowed]
             scrolls = self.model.exploration.scrolls
@@ -88,6 +90,7 @@ def install_runtime_policy(native=None):
             self.scheduler_update_dt = now
             self.pending_task = [tasks[index] for index in reply['pending']]
             self.waiting_task = [tasks[index] for index in reply['waiting']]
+            self._prioritize_souls_tidy()
             if reply['running']:
                 logger.info(f'{running} is running')
             return True
@@ -95,7 +98,7 @@ def install_runtime_policy(native=None):
         def task_call(self, task=None, force_call=True):
             if task:
                 key = convert_to_underscore(task)
-                if key not in allowed:
+                if key not in scheduled:
                     return False
                 cycle = cycle_context['cycle']
                 if key == 'restart' and cycle is not None and cycle.active:
@@ -135,16 +138,6 @@ def install_runtime_policy(native=None):
                     pass
 
             module.ScriptTask = DesktopHeroTest
-        elif task == 'GuildActivityMonitor':
-            class DesktopGuildActivityMonitor(module.ScriptTask):
-                def build_keyword_map(self):
-                    config = self.config.guild_activity_monitor.guild_activity
-                    activities = {'道馆': 'Dokan', '狭间': 'AbyssShadows', '退治': 'DemonRetreat'}
-                    keywords = {keyword: activity for keyword, activity in activities.items()
-                                if convert_to_underscore(activity) in allowed and getattr(config, activity)}
-                    logger.info(f'监控活动: {list(keywords)}')
-                    return keywords
-            module.ScriptTask = DesktopGuildActivityMonitor
         return module
     script_module.load_module = load_task
 
@@ -159,7 +152,7 @@ def install_runtime_policy(native=None):
                 queue.put({'execution': execution})
 
         def run(self, command):
-            if convert_to_underscore(command) not in allowed:
+            if convert_to_underscore(command) not in executable:
                 logger.info(f'已移除任务，跳过执行：{command}')
                 return True
             self.report_execution(command, command)

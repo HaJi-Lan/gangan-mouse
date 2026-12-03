@@ -1,9 +1,6 @@
 """Game operations for the Rust guild workflows."""
-import re
-from datetime import datetime, timedelta
+from datetime import datetime
 
-from module.exception import TaskEnd
-from module.logger import logger
 from native_tasks import NativeTask, duration_seconds
 
 
@@ -29,13 +26,6 @@ class GuildTask(NativeTask):
                         weekday=datetime.now().weekday())
         if command == 'DemonRetreat':
             return self.config.demon_retreat.switch_soul_config.model_dump(), datetime.now().weekday()
-        if command == 'GuildActivityMonitor':
-            config = self.config.guild_activity_monitor.guild_activity_monitor_combat_time
-            self._native_monitor_start = datetime.now()
-            return dict(weekdays=sorted({int(day) for day in re.findall(r'\d+', config.run_days)
-                                        if 1 <= int(day) <= 7}),
-                        today=self._native_monitor_start.weekday() + 1, ocr=True,
-                        duration=config.monitor_duration * 60, interval=config.detection_interval)
         if command == 'Dokan':
             config = self.config.dokan.dokan_config
             return dict(skip_today=config.monday_to_thursday and datetime.now().weekday() >= 4,
@@ -93,8 +83,6 @@ class GuildTask(NativeTask):
         elif op == 'plan_retreat':
             self.custom_next_run(task=self.native_command, time_delta=step['days'],
                                  custom_time=self.config.demon_retreat.demon_retreat_time.custom_run_time)
-        elif op in ('plan_monitor', 'read_notice', 'trigger_notice'):
-            return self._native_monitor(step)
         elif op == 'dokan':
             return self._native_dokan(step['action'])
         else:
@@ -130,28 +118,6 @@ class GuildTask(NativeTask):
             config = self.config.abyss_shadows.abyss_shadows_time
             self.custom_next_run(task=self.native_command, time_delta=step['days'],
                                  custom_time=getattr(config, f'custom_run_time_{day}'))
-        return None
-
-    def _native_monitor(self, step):
-        op = step['op']
-        config = self.config.guild_activity_monitor
-        if op == 'plan_monitor':
-            target = self._native_monitor_start + timedelta(days=step['days'])
-            server_time = config.scheduler.server_update
-            if (server_time.hour, server_time.minute, server_time.second) != (9, 0, 0):
-                target = datetime.combine(target.date(), server_time)
-            self.set_next_run(task=self.native_command, success=None, finish=False, server=False, target=target)
-            return None
-        if not hasattr(self, '_native_keyword_map'):
-            self._native_keyword_map = self.build_keyword_map()
-        if op == 'read_notice':
-            keywords = list(self._native_keyword_map)
-            return 0, self.get_notification_info_ocr(keywords)
-        keyword = step['keyword']
-        try:
-            self.trigger_activity_task(keyword, self._native_keyword_map[keyword])
-        except TaskEnd:
-            pass
         return None
 
     def _native_dokan(self, step):

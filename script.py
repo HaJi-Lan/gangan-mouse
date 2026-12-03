@@ -337,7 +337,8 @@ class Script:
             return True
 
         logger.info("Goto main page during wait")
-        self.run("GotoMain")
+        if not self.run("GotoMain"):
+            return False
         return self.wait_until(next_run)
 
     def _wait_stay_there(self, next_run: datetime) -> bool:

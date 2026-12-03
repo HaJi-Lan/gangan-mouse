@@ -150,7 +150,7 @@ pub fn run(command: &str) -> Result {
         "RealmRaid" => realm_raid::run(&mut io)?,
         "MemoryScrolls" => scrolls::run(&mut io)?,
         "KekkaiUtilize" | "KekkaiActivation" | "RyouToppa" | "AbyssShadows" |
-        "DemonRetreat" | "GuildActivityMonitor" | "Dokan" => guild::run(&mut io, command)?,
+        "DemonRetreat" | "Dokan" => guild::run(&mut io, command)?,
         "ActivityShikigami" | "MetaDemon" | "FrogBoss" | "Restart" => activities::run(&mut io, command)?,
         _ => return Err(format!("unsupported native task: {command}").into()),
     }

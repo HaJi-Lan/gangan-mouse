@@ -25,13 +25,6 @@ impl Platform {
             Self::Gitee => "https://gitee.com/hajilan/gangan-mouse.git",
         }
     }
-
-    pub fn release_api(self) -> &'static str {
-        match self {
-            Self::GitHub => "https://api.github.com/repos/HaJi-Lan/gangan-mouse/releases",
-            Self::Gitee => "https://gitee.com/api/v5/repos/hajilan/gangan-mouse/releases",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Debug)]

@@ -3,6 +3,6 @@
   "Script": ["Script", "Restart", "GlobalGame"],
   "Soul Zones": ["Orochi", "Sougenbi", "FallenSun", "EternitySea", "SixRealms", "OtherWorldTwilight"],
   "Liver Emperor Exclusive": ["BondlingFairyland", "EvoZone", "GoryouRealm", "Exploration", "Hyakkiyakou", "HeroTest", "MemoryScrolls", "RealmRaid"],
-  "Guild": ["KekkaiUtilize", "KekkaiActivation", "RyouToppa", "Dokan", "AbyssShadows", "DemonRetreat", "GuildActivityMonitor"],
+  "Guild": ["KekkaiUtilize", "KekkaiActivation", "RyouToppa", "Dokan", "AbyssShadows", "DemonRetreat"],
   "Activity Task": ["ActivityShikigami", "MetaDemon", "FrogBoss"]
 }

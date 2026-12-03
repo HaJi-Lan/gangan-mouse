@@ -273,6 +273,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 import script
+from module.atom.click import RuleClick
 from module.config.config_model import ConfigModel
 from module.exception import GameNotRunningError, TaskEnd
 from native_backend import NativeClient
@@ -362,17 +363,6 @@ try:
     run(task)
     assert task.custom_next_run.call_args.kwargs['time_delta'] == 6
 
-    task = task_for('GuildActivityMonitor')
-    monitor = model.guild_activity_monitor.guild_activity_monitor_combat_time
-    monitor.run_days = str(datetime.now().weekday() + 1)
-    task.build_keyword_map = Mock(return_value={'道馆': 'Dokan'})
-    task.get_notification_info_ocr = Mock(side_effect=['', '道馆'])
-    run(task)
-    assert [item.kwargs['task'] for item in task.set_next_run.call_args_list] == [
-        'GuildActivityMonitor', 'Dokan', 'GuildActivityMonitor',
-    ]
-    task.device.stuck_record_add.assert_called_once_with('PAUSE')
-
     task = task_for('Dokan')
     task._native_settings = Mock(return_value=dict(skip_today=False, allow_start=False, cheer=False))
     scenes = task._native_module.DokanScene
@@ -401,6 +391,24 @@ try:
     run(task)
     assert task.ui_clicks.call_count == 2 and task.battle_state_reset.call_count == 2
     task.set_next_run.assert_called_once_with(task='ActivityShikigami', success=True)
+
+    task = task_for('ActivityShikigami')
+    task._native_settings = lambda: dict(modes=[dict(mode='pass', limit=0, preset=False)],
+                                         remaining_seconds=30, random_sleep=False)
+    task.switch_soul = Mock()
+    task.switch_next = Mock()
+    task.click = Mock(return_value=False)
+
+    def pass_scene(rule, **_):
+        if rule is task.I_CHECK_BATTLE_MAIN:
+            return task.click.call_count == 4
+        return rule is task.I_UI_BACK_RED or rule is task.I_PASS_4 or rule is task.I_TO_BATTLE_MAIN
+
+    task.appear = pass_scene
+    run(task)
+    click_rule = task.click.call_args.args[0]
+    assert isinstance(click_rule, RuleClick)
+    assert click_rule.roi_front == (794, 333, 62, 63)
 
     task = task_for('MetaDemon')
     model.meta_demon.meta_demon_config.meta_crafting_card = False

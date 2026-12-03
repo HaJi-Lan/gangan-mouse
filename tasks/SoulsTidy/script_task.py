@@ -17,14 +17,19 @@ from tasks.SoulsTidy.config import SimpleTidy
 
 class ScriptTask(GameUi, SoulsTidyAssets):
     def run(self):
-        self.goto_page(page_shikigami_records)
         con = self.config.souls_tidy
         if con.simple_tidy.enable_greed or con.simple_tidy.enable_maneki:
+            dismissed = self.appear(self.I_ST_SOUL_OVERFLOW) and (
+                self.appear_then_click(self.I_UI_CONFIRM_SAMLL) or
+                self.appear_then_click(self.I_UI_GOTIT_SMALL))
+            self.goto_page(page_shikigami_records, skip_first_screenshot=not dismissed)
             self.goto_souls()
             self.greed_maneki()
             self.back_records()
 
-        self.set_next_run(task='SoulsTidy', success=True, finish=False)
+        self.config.reload()
+        self.config.souls_tidy.overflow_requested_at = None
+        self.config.save()
         raise TaskEnd('SoulsTidy')
 
     def goto_souls(self):

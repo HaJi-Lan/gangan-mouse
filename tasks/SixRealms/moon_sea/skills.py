@@ -67,10 +67,6 @@ class MoonSeaSkills(BaseTask, SixRealmsAssets):
             button = self.I_SKILL101
         # elif button is None and self.appear(self.I_SKILL102):
         #     button = self.I_SKILL102
-        # elif button is None and self.appear(self.I_SKILL103):
-        #     button = self.I_SKILL103
-        # elif button is None and self.appear(self.I_SKILL104):
-        #     button = self.I_SKILL104
         elif button is None and self.appear(self.I_SKILL105):
             logger.info(f'Skill 105 level: {self.cnt_skill101}')
             button = self.I_SKILL105

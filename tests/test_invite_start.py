@@ -98,6 +98,17 @@ class InviteStartTests(unittest.TestCase):
         task.click_fire.assert_called_once()
         task.invite_friends.assert_not_called()
 
+    def test_full_three_player_room_ends_invitation_before_opening_dialog(self):
+        task = self.task(left_empty=False, right_empty=False)
+
+        def take_screenshot():
+            self.assertEqual(task.screenshot.call_count, 1)
+
+        task.screenshot.side_effect = take_screenshot
+        task.appear_then_click.return_value = False
+        self.assertTrue(task.invite_friend('friend'))
+        task.appear_then_click.assert_called_once_with(task.I_ADD_2, interval=1)
+
     def run_invite(self, task, readings, first=True, number=InviteNumber.ONE):
         task.normal_three_ready = Mock(side_effect=readings)
         # Bound the loop even if a regression prevents starting the battle.
@@ -134,26 +145,29 @@ class InviteStartTests(unittest.TestCase):
         self.assertEqual(task.room_type, RoomType.NORMAL_2)
         task.check_room_type.assert_called_once()
 
-    def test_first_friend_tab_uses_the_selected_roi_color(self):
-        task = self.task()
-        image = np.zeros((720, 1280, 3), dtype=np.uint8)
-        task.device = NS(image=image)
-        task.invite_room_ready = Mock(return_value=False)
-        task.click = Mock()
-        x, y, width, height = task.I_FLAG_1_ON.roi_back
+    def test_friends_and_recent_tabs_use_the_selected_template_color(self):
+        for index, roi in enumerate(((358, 129, 56, 15), (471, 128, 54, 18))):
+            with self.subTest(index=index):
+                task = self.task()
+                image = np.zeros((720, 1280, 3), dtype=np.uint8)
+                task.device = NS(image=image)
+                task.invite_room_ready = Mock(return_value=False)
+                task.click = Mock()
+                selected = getattr(task, f'I_FLAG_{index + 1}_ON')
+                x, y, width, height = roi
 
-        def show_selected_tab():
-            self.assertLessEqual(task.screenshot.call_count, 2)
-            if task.screenshot.call_count == 2:
-                image[y:y + height, x:x + width] = (227, 193, 153)
+                def show_selected_tab():
+                    self.assertLessEqual(task.screenshot.call_count, 2)
+                    if task.screenshot.call_count == 2:
+                        image[y:y + height, x:x + width] = selected.image
 
-        task.screenshot.side_effect = show_selected_tab
-        self.assertTrue(task.select_friend_tab(0))
-        task.click.assert_called_once_with(task.I_FLAG_1_OFF, interval=1)
-        task.appear.assert_not_called()
+                task.screenshot.side_effect = show_selected_tab
+                self.assertTrue(task.select_friend_tab(index))
+                task.click.assert_called_once_with(getattr(task, f'I_FLAG_{index + 1}_OFF'), interval=1)
+                task.appear.assert_not_called()
 
     def test_other_friend_tabs_use_their_own_selected_and_click_rules(self):
-        for index in range(1, 4):
+        for index in range(2, 4):
             with self.subTest(index=index):
                 task = self.task()
                 task.invite_room_ready = Mock(return_value=False)

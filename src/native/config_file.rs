@@ -8,8 +8,8 @@ use std::{
 
 pub(super) fn execute(request: &Value, payload: &[u8]) -> Result<(Value, Vec<u8>), String> {
     let name = request["name"].as_str().filter(|name| {
-        (1..=64).contains(&name.len()) && name.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+        (1..=64).contains(&name.chars().count()) && name.chars().all(|ch| {
+            ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}')
         })
     }).ok_or("invalid profile name")?;
     let directory = request["directory"].as_str().map(Path::new)

@@ -3,6 +3,7 @@
 # github https://github.com/runhey
 import json
 import re
+from config_names import list_configs
 import shutil
 import threading
 import time
@@ -631,10 +632,7 @@ class AnnotatorManager:
         return sorted(tasks)
 
     def list_configs(self) -> list[str]:
-        return sorted(
-            path.stem for path in (PROJECT_ROOT / "config").glob("*.json")
-            if path.stem != "template" and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", path.stem)
-        )
+        return list_configs(PROJECT_ROOT / "config")
 
     @staticmethod
     def rule_schema() -> dict[str, Any]:

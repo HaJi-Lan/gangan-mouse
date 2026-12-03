@@ -29,7 +29,7 @@ pub(crate) struct AppSettings {
 impl AppSettings {
     pub(crate) fn load(root: &Path) -> Result<Self, String> {
         match fs::read(root.join("runtime/app-settings.json")) {
-            Ok(data) => serde_json::from_slice(&data).map_err(|error| format!("全局设置格式无效：{error}")),
+            Ok(data) => serde_json::from_slice(&data).map_err(|error| format!("截图模式设置格式无效：{error}")),
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 let capture_backend = match std::env::var("GANGAN_CAPTURE_BACKEND").as_deref() {
                     Ok("auto") => CaptureBackend::Auto,
@@ -38,7 +38,7 @@ impl AppSettings {
                 };
                 Ok(Self { capture_backend })
             }
-            Err(error) => Err(format!("无法读取全局设置：{error}")),
+            Err(error) => Err(format!("无法读取截图模式设置：{error}")),
         }
     }
 
@@ -47,6 +47,6 @@ impl AppSettings {
         let data = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
         fs::create_dir_all(&directory)
             .and_then(|()| crate::native::config_file::replace(&directory.join("app-settings.json"), &data))
-            .map_err(|error| format!("无法保存全局设置：{error}"))
+            .map_err(|error| format!("无法保存截图模式设置：{error}"))
     }
 }

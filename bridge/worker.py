@@ -5,12 +5,12 @@ import multiprocessing as mp
 import os
 from pathlib import Path
 import queue
-import re
 import subprocess
 import sys
 import threading
 import traceback
 
+from config_names import list_configs, valid_config_name
 from task_policy import install_runtime_policy, task_selection
 from scrolls_cycle import (
     desktop_manages_setting, install_config_models, task_schema, set_task_arg)
@@ -93,17 +93,38 @@ class Runtime:
     def list_configs(self):
         # Upstream all_script_files() recreates oas1 when empty. Listing here
         # must be read-only, including after the last config is deleted.
-        return sorted(path.stem for path in (Path(self.root) / 'config').glob('*.json'))
+        return list_configs(Path(self.root) / 'config')
 
     @staticmethod
     def check_name(name):
-        if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name):
-            raise ValueError('配置名称只允许字母、数字、下划线和短横线')
+        if isinstance(name, str) and name.casefold() == 'template':
+            raise ValueError('template 是默认模板，不能作为运行配置')
+        if not valid_config_name(name):
+            raise ValueError('请输入 1–64 个汉字、英文字母、数字、下划线或短横线，避开 Windows 保留名称')
+
+    def check_new_name(self, name, current=None):
+        self.check_name(name)
+        if any(existing.casefold() == name.casefold() and existing != current
+               for existing in self.list_configs()):
+            raise ValueError('已有同名配置，请使用其他名称')
+
+    def save_new_config(self, name, data):
+        from module.config.atomicwrites import atomic_write
+
+        path = Path(self.root) / 'config' / f'{name}.json'
+        data['config_name'] = name
+        data['running_task'] = ''
+        try:
+            with atomic_write(str(path), overwrite=False, encoding='utf-8') as file:
+                json.dump(data, file, ensure_ascii=False, indent=2)
+        except FileExistsError:
+            raise ValueError('已有同名配置，请使用其他名称') from None
+        return dict(configs=self.list_configs(), selected=name)
 
     def dispatch(self, request):
         command = request.get('command')
         name = request.get('config', '')
-        if self.mouse_sync_targets and command in ('start', 'set', 'select_desktop_window', 'create', 'delete'):
+        if self.mouse_sync_targets and command in ('start', 'set', 'select_desktop_window', 'create', 'copy', 'rename', 'delete'):
             raise ValueError('请先关闭鼠标同步，再使用脚本任务或修改配置')
         capture_backend = request.get('capture_backend')
         if (command in ('start', 'select_desktop_window') and capture_backend is not None
@@ -156,21 +177,15 @@ class Runtime:
             task = request['task']
             self.check_task(task)
             config = self.config(name)
-            is_guild_monitor = convert_to_underscore(task) == 'guild_activity_monitor'
             if command == 'set':
                 key = tuple(map(convert_to_underscore, (task, request['group'], request['argument'])))
                 if key == ('script', 'desktop', 'window_target'):
                     raise ValueError('请在执行面板选择桌面窗口')
                 if desktop_manages_setting(*key):
                     raise ValueError('桌面版自动管理此设置')
-                if is_guild_monitor and request['group'] == 'guild_activity':
-                    self.check_task(request['argument'])
                 if not set_task_arg(config, task, request['group'], request['argument'], request['value']):
                     raise ValueError('上游配置模型拒绝了此修改')
             groups = task_schema(config, task)
-            if is_guild_monitor and 'guild_activity' in groups:
-                groups['guild_activity'] = [field for field in groups['guild_activity']
-                                            if convert_to_underscore(field['name']) in self.allowed_tasks]
             desktop = config.script.desktop
             return dict(config=name, task=task, groups=groups,
                         desktop_enabled=desktop.enable, window_target=desktop.window_target,
@@ -211,34 +226,66 @@ class Runtime:
         if command == 'create':
             from module.config.config import ConfigModel
 
-            numbers = [int(match.group(1)) for item in self.list_configs()
-                       if (match := re.fullmatch(r'oas(\d+)', item))]
-            name = f'oas{max(numbers, default=0) + 1}'
+            self.check_new_name(name)
             config_dir = Path(self.root) / 'config'
             config_dir.mkdir(parents=True, exist_ok=True)
             template = config_dir / 'template.json'
+            if not template.is_file():
+                template = Path(__file__).resolve().parents[1] / 'config' / 'template.json'
             defaults = ConfigModel().model_dump(mode='json')
             if template.is_file():
                 data = json.loads(template.read_text('utf-8'))
+                data = {key: value for key, value in data.items() if key in defaults}
                 script = data.setdefault('script', {})
                 script.setdefault('desktop', {})['enable'] = True
                 if 'device' in script:
                     script['device'] = {'handle': script['device'].get('handle', '')}
-                data.get('guild_activity_monitor', {}).get('guild_activity_monitor_combat_time', {}).pop('use_ocr', None)
                 debug = data.get('hyakkiyakou', {}).get('debug_config', {})
                 debug.pop('hya_screenshot_method', None)
                 debug.pop('hya_control_method', None)
             else:
                 data = defaults
-                data['config_name'] = name
             for task_name, task_defaults in defaults.items():
                 if isinstance(task_defaults, dict) and 'scheduler' in task_defaults:
                     task = data.setdefault(task_name, {})
                     task.setdefault('scheduler', {})['enable'] = False
-            content = json.dumps(data, ensure_ascii=False, indent=2).encode('utf-8')
-            with (config_dir / f'{name}.json').open('xb') as file:
-                file.write(content)
-            return dict(configs=self.list_configs(), selected=name)
+            return self.save_new_config(name, data)
+        if command == 'copy':
+            from module.config.config import ConfigModel
+
+            self.check_name(name)
+            if name not in self.list_configs():
+                raise ValueError('配置不存在')
+            new_name = request.get('new_name')
+            self.check_new_name(new_name)
+            data = ConfigModel.read_json(name)
+            return self.save_new_config(new_name, data)
+        if command == 'rename':
+            from filelock import FileLock
+            from module.config.atomicwrites import move_atomic
+
+            self.check_name(name)
+            if name not in self.list_configs():
+                raise ValueError('配置不存在')
+            if name in self.processes:
+                raise ValueError('请先停止该配置，再重命名')
+            new_name = request.get('new_name')
+            self.check_new_name(new_name, current=name)
+            if new_name != name:
+                config_dir = Path(self.root) / 'config'
+                source = config_dir / f'{name}.json'
+                target = config_dir / f'{new_name}.json'
+                with FileLock(f'{source}.lock', timeout=5):
+                    # ConfigModel reads the name from the filename, so keep the saved JSON intact.
+                    try:
+                        if (os.name == 'nt' and new_name.casefold() == name.casefold()
+                                and not target.is_symlink() and target.exists() and source.samefile(target)):
+                            source.rename(target)
+                        else:
+                            move_atomic(str(source), str(target))
+                    except FileExistsError:
+                        raise ValueError('已有同名配置，请使用其他名称') from None
+            return dict(configs=self.list_configs(), selected=new_name, renamed=name)
         if command == 'delete':
             self.check_name(name)
             names = self.list_configs()
@@ -349,7 +396,7 @@ class Runtime:
                 raise RuntimeError('OCR 服务未就绪，请检查日志')
         env = None if capture_backend is None else dict(os.environ, GANGAN_CAPTURE_BACKEND=capture_backend)
         process = subprocess.Popen([sys.executable, '-u', str(Path(__file__).resolve()),
-                                    '--root', self.root, '--task', name],
+                                    '--root', self.root, f'--task={name}'],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, encoding='utf-8',
                                    errors='replace', env=env,

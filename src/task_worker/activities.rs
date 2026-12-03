@@ -209,7 +209,7 @@ fn enter_pass<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
             center_clicks += 1;
         }
     }
-    for rule in ["I_PASS_5", "I_PASS_6", "I_PASS_7", "I_PASS_8", "I_PASS_9"].into_iter().cycle() {
+    for rule in ["I_PASS_5", "I_PASS_6", "I_PASS_7", "C_FIRE_PASS_8", "I_PASS_9"].into_iter().cycle() {
         io.screenshot()?;
         if io.appear("I_CHECK_BATTLE_MAIN")? {
             return Ok(());

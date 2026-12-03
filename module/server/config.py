@@ -1,11 +1,11 @@
 """
 Copy from https://github.com/LmeSzinc/AzurLaneAutoScript
 """
-from typing import Optional, Union
+import os
 from filelock import FileLock
 
 from deploy.config import DeployConfig as _DeployConfig
-from deploy.utils import *
+from deploy.utils import DEPLOY_TEMPLATE, poor_yaml_read, poor_yaml_write
 
 
 def poor_yaml_read_with_lock(file):
@@ -16,30 +16,18 @@ def poor_yaml_read_with_lock(file):
         return poor_yaml_read(file)
 
 
-def poor_yaml_write_with_lock(data, file, template_file=DEPLOY_TEMPLATE):
+def poor_yaml_write_with_lock(data, file):
     folder = os.path.dirname(file)
     if not os.path.exists(folder):
         os.mkdir(folder)
 
     with FileLock(f"{file}.lock"):
-        with FileLock(f"{DEPLOY_TEMPLATE}.lock"):
-            return poor_yaml_write(data, file, template_file)
+        return poor_yaml_write(data, file)
 
 
 class DeployConfig(_DeployConfig):
-    def show_config(self):
-        pass
-
     def read(self):
-        """
-        Read and update deploy config, copy `self.configs` to properties.
-        """
-        self.config = poor_yaml_read_with_lock(DEPLOY_TEMPLATE)
-        self.config.update(poor_yaml_read_with_lock(self.file))
-
-        for key, value in self.config.items():
-            if hasattr(self, key):
-                super().__setattr__(key, value)
+        self.load(poor_yaml_read(DEPLOY_TEMPLATE), poor_yaml_read_with_lock(self.file))
 
     def write(self):
         """

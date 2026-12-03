@@ -18,24 +18,6 @@
     "description": "description"
   },
   {
-    "itemName": "skill103",
-    "imageName": "gate1_skill103.png",
-    "roiFront": "0,0,100,100",
-    "roiBack": "0,0,100,100",
-    "method": "Template matching",
-    "threshold": 0.8,
-    "description": "description"
-  },
-  {
-    "itemName": "skill104",
-    "imageName": "gate1_skill104.png",
-    "roiFront": "0,0,100,100",
-    "roiBack": "0,0,100,100",
-    "method": "Template matching",
-    "threshold": 0.8,
-    "description": "description"
-  },
-  {
     "itemName": "skill_refresh",
     "imageName": "gate1_skill_refresh.png",
     "roiFront": "1196,625,44,39",

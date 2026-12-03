@@ -10,8 +10,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = 'https://github.com/HaJi-Lan/gangan-mouse.git'
-TOOLKIT_EXCLUDES = (
-    'Git', 'fluentui.dll', 'FramelessHelperCore.dll', 'FramelessHelperQuick.dll',
+LEGACY_TOOLKIT_EXCLUDES = (
+    'fluentui.dll', 'FramelessHelperCore.dll', 'FramelessHelperQuick.dll',
     'Lib/site-packages/adbutils', 'Lib/site-packages/adbutils-*.dist-info',
     'Lib/site-packages/uiautomator2', 'Lib/site-packages/uiautomator2-*.dist-info',
     'Lib/site-packages/uiautomator2cache', 'Lib/site-packages/uiautomator2cache-*.dist-info',
@@ -39,6 +39,11 @@ def copy_tree(source, destination, excluded=()):
     shutil.copytree(source, destination, ignore=ignore)
 
 
+def locked_requirements(path):
+    return {line.split(' #', 1)[0].strip() for line in path.read_text('utf-8').splitlines()
+            if line.strip() and not line.lstrip().startswith('#')}
+
+
 def stage(destination, runtime_base=None):
     if git('status', '--porcelain'):
         raise RuntimeError('Commit source changes before packaging')
@@ -54,12 +59,13 @@ def stage(destination, runtime_base=None):
     # A fresh clone has no credentials, developer identity, old OAS history, or local agent files.
     shutil.copy2(ROOT / 'GanganMouse.exe', destination / 'GanganMouse.exe')
     if runtime_base is not None:
-        for name in ('requirements.txt', 'requirements-in.txt'):
-            if (runtime_base / name).read_text('utf-8') != (destination / name).read_text('utf-8'):
-                raise RuntimeError(f'{name} changed. Package with a toolkit prepared for this commit.')
-        copy_tree(runtime_base / 'toolkit', destination / 'toolkit')
+        if (runtime_base / 'requirements-in.txt').read_text('utf-8') != (destination / 'requirements-in.txt').read_text('utf-8'):
+            raise RuntimeError('requirements-in.txt changed. Package with a toolkit prepared for this commit.')
+        if not locked_requirements(destination / 'requirements.txt') <= locked_requirements(runtime_base / 'requirements.txt'):
+            raise RuntimeError('New or changed packages require a toolkit prepared for this commit.')
+        copy_tree(runtime_base / 'toolkit', destination / 'toolkit', LEGACY_TOOLKIT_EXCLUDES)
     else:
-        copy_tree(ROOT / 'runtime/upstream/toolkit', destination / 'toolkit', TOOLKIT_EXCLUDES)
+        copy_tree(ROOT / 'runtime/upstream/toolkit', destination / 'toolkit', ('Git', *LEGACY_TOOLKIT_EXCLUDES))
         git_runtime = Path(shutil.which('git')).resolve().parents[1]
         if not (git_runtime / 'LICENSE.txt').is_file():
             raise RuntimeError('A complete Git for Windows runtime with LICENSE.txt is required')
@@ -103,7 +109,7 @@ def archive(source, output):
         names = set(bundle.namelist())
         for required in ('GanganMouse.exe', 'README.md', 'LICENSE', '.git/HEAD',
                          'WebView2Loader.dll', 'licenses/WebView2Loader.txt',
-                         'toolkit/python.exe', 'toolkit/Git/cmd/git.exe', 'scripts/release_update.py'):
+                         'toolkit/python.exe', 'toolkit/Git/cmd/git.exe'):
             assert 'GanganMouse/' + required in names, required
         assert not any(name.startswith('GanganMouse/.build-tools/') for name in names)
     hasher = hashlib.sha256()

@@ -63,15 +63,6 @@
     "description": "description"
   },
   {
-    "itemName": "pass_8",
-    "imageName": "fire_pass_8.png",
-    "roiFront": "794,333,62,63",
-    "roiBack": "791,334,70,67",
-    "method": "Template matching",
-    "threshold": 0.8,
-    "description": "印记选中间的"
-  },
-  {
     "itemName": "pass_9",
     "imageName": "fire_pass_9.png",
     "roiFront": "929,285,50,40",
@@ -79,24 +70,6 @@
     "method": "Template matching",
     "threshold": 0.8,
     "description": "第五个"
-  },
-  {
-    "itemName": "pass_10",
-    "imageName": "fire_pass_10.png",
-    "roiFront": "279,309,100,100",
-    "roiBack": "291,305,100,100",
-    "method": "Template matching",
-    "threshold": 0.8,
-    "description": "印记选左边的"
-  },
-  {
-    "itemName": "pass_11",
-    "imageName": "fire_pass_11.png",
-    "roiFront": "918,304,100,100",
-    "roiBack": "914,308,100,100",
-    "method": "Template matching",
-    "threshold": 0.8,
-    "description": "印记选右边的"
   },
   {
     "itemName": "pass12",

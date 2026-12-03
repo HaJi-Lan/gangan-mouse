@@ -1,5 +1,5 @@
 use super::*;
-use std::{cell::Cell, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
+use std::{path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 struct Fixture { directory: PathBuf, seed: PathBuf, layout: Layout, source: String }
@@ -29,6 +29,7 @@ impl Fixture {
         Self::commit(&seed);
         Self::run(&directory, &["clone", seed.to_str().unwrap(), "app"]);
         let root = directory.join("app");
+        fs::write(root.join("GanganMouse.exe"), b"installed program").unwrap();
         let upstream = root.join("runtime/upstream");
         for name in ["script.py", "tasks/existing.py"] {
             let target = upstream.join(name);
@@ -53,18 +54,13 @@ impl Fixture {
         }
         Self::commit(&self.seed);
     }
-    fn settings(&self) -> Source { Source::default() }
-    fn update(&self) -> Result<Value, String> { self.update_with(&self.settings(), |_, _, _| Ok(None)) }
-    fn update_with(&self, settings: &Source,
-        prepare: impl FnOnce(&Layout, &str, Option<&Release>) -> Result<Option<PreparedUpdate>, String>) -> Result<Value, String> {
-        Self::run(&self.seed, &["tag", "-f", "V-test", "HEAD"]);
-        let plan = check_release_with(&self.layout, &self.source, settings.branch, |_| Ok(vec![test_release()]))?;
-        install_with(&self.layout, &plan, prepare)
+    fn check(&self, branch: Branch) -> Result<UpdatePlan, String> {
+        check_git_with(&self.layout, &self.source, branch)
     }
-}
 
-fn test_release() -> Release {
-    Release { tag: "V-test".into(), target: String::new(), package: Value::Null }
+    fn update(&self) -> Result<Value, String> {
+        install(&self.layout, self.check(Branch::Main)?)
+    }
 }
 
 impl Drop for Fixture {
@@ -74,17 +70,9 @@ impl Drop for Fixture {
 #[test]
 fn updates_app_bridge_and_runtime_core_preserving_user_data_and_old_git() {
     let f = Fixture::new();
-    f.advance(&[("script.py", b"updated script\n"), ("src/main.rs", b"fn main() { /* update */ }\n"),
-        ("bridge/worker.py", b"updated bridge\n"), ("assets/new.png", &[0, 255, 13, 10, 42])]);
-    let built = Cell::new(false);
-    let result = f.update_with(&f.settings(), |layout, commit, _| {
-        assert_eq!(git(layout, &["show", &format!("{commit}:src/main.rs")]).unwrap(), "fn main() { /* update */ }");
-        assert_eq!(fs::read_to_string(layout.root.join("src/main.rs")).unwrap().trim(), "fn main() {} ".trim());
-        assert_eq!(fs::read(layout.upstream.join("script.py")).unwrap(), b"original\n");
-        built.set(true);
-        Ok(None)
-    }).unwrap();
-    assert!(built.get());
+    f.advance(&[("script.py", b"updated script\n"), ("bridge/worker.py", b"updated bridge\n"),
+        ("assets/new.png", &[0, 255, 13, 10, 42])]);
+    let result = f.update().unwrap();
     assert_eq!(result["source"], f.source);
     assert_eq!(result["branch"], "main");
     assert_eq!(result["restart_required"], true);
@@ -122,12 +110,19 @@ fn runtime_edits_cancel_update_before_changing_source() {
 }
 
 #[test]
-fn python_dependency_changes_require_adaptation() {
-    let f = Fixture::new();
-    let before = revision(&f.layout);
-    f.advance(&[("requirements.txt", b"new dependency\n")]);
-    assert!(check_git_with(&f.layout, &f.source, Branch::Main).err().unwrap().contains("依赖"));
-    assert_eq!(revision(&f.layout), before);
+fn packaged_runtime_changes_require_a_new_release() {
+    for path in ["requirements.txt", "requirements-in.txt", "toolkit/settings.txt", "WebView2Loader.dll"] {
+        let f = Fixture::new();
+        let before = revision(&f.layout);
+        f.advance(&[(path, b"updated runtime\n")]);
+        let plan = f.check(Branch::Main).unwrap();
+        assert!(plan.available);
+        assert_eq!(plan.release_reason, Some(ReleaseReason::Runtime), "{path}");
+        let error = install(&f.layout, plan).unwrap_err();
+        assert!(error.contains(RELEASES_URL));
+        assert_eq!(revision(&f.layout), before);
+        assert!(!f.layout.root.join("runtime/gangan-core-revision").exists());
+    }
 }
 
 #[test]
@@ -156,17 +151,20 @@ fn unsupported_local_branch_is_not_updated() {
 }
 
 #[test]
-fn missing_bundle_keeps_source_and_runtime_then_retry_finishes_update() {
+fn source_already_at_script_update_can_finish_runtime_sync() {
     let f = Fixture::new();
-    let before = revision(&f.layout);
+    let before = git(&f.layout, &["rev-parse", "HEAD"]).unwrap();
+    let marker = f.layout.root.join("runtime/gangan-core-revision");
+    fs::write(&marker, &before).unwrap();
     f.advance(&[("script.py", b"updated script\n")]);
-    let failure = f.update_with(&f.settings(), |_, _, _| Err("bundle not ready".into()));
-    assert!(failure.unwrap_err().contains("bundle not ready"));
-    assert_eq!(revision(&f.layout), before);
-    assert_eq!(fs::read(f.layout.upstream.join("script.py")).unwrap(), b"original\n");
+    let after = fetch_branch(&f.layout, &f.source, Branch::Main).unwrap();
+    git(&f.layout, &["merge", "--ff-only", &after]).unwrap();
+
     let result = f.update().unwrap();
-    assert_ne!(result["before"], result["after"]);
+    assert_eq!(result["after"], after);
+    assert_eq!(result["restart_required"], true);
     assert_eq!(fs::read(f.layout.upstream.join("script.py")).unwrap(), b"updated script\n");
+    assert_eq!(fs::read_to_string(marker).unwrap(), after);
 }
 
 #[test]
@@ -189,56 +187,36 @@ fn source_layout_updates_without_a_second_runtime_checkout() {
 }
 
 #[test]
-fn latest_version_does_not_download_or_request_restart() {
+fn latest_version_does_not_request_restart() {
     let f = Fixture::new();
-    fs::write(f.layout.root.join("GanganMouse.exe"), "installed fixture").unwrap();
-    let result = f.update_with(&f.settings(), |_, _, _| panic!("Latest version must not download")).unwrap();
+    assert!(!f.check(Branch::Main).unwrap().available);
+    let result = f.update().unwrap();
     assert_eq!(result["before"], result["after"]);
     assert_eq!(result["restart_required"], false);
-    assert_eq!(fs::read_to_string(f.layout.root.join("GanganMouse.exe")).unwrap(), "installed fixture");
-}
-
-#[test]
-fn updates_follow_the_release_tag_even_when_main_is_ahead() {
-    let f = Fixture::new();
-    f.advance(&[("script.py", b"released source\n")]);
-    let released = Fixture::run(&f.seed, &["rev-parse", "HEAD"]);
-    Fixture::run(&f.seed, &["tag", "V-test"]);
-    f.advance(&[("script.py", b"unreleased source\n")]);
-    let plan = check_release_with(&f.layout, &f.source, Branch::Main, |_| Ok(vec![test_release()])).unwrap();
-    assert!(plan.available);
-    assert_eq!(fs::read(f.layout.upstream.join("script.py")).unwrap(), b"original\n");
-    let result = install_with(&f.layout, &plan, |_, commit, _| {
-        assert_eq!(commit, released);
-        Ok(None)
-    }).unwrap();
-    assert_eq!(result["after"], released);
-    assert_eq!(result["release"], "V-test");
-    assert_eq!(fs::read(f.layout.upstream.join("script.py")).unwrap(), b"released source\n");
+    assert_eq!(fs::read(f.layout.root.join("GanganMouse.exe")).unwrap(), b"installed program");
 }
 
 #[test]
 fn git_updates_untagged_commits_and_preserves_unrelated_local_edits() {
     let f = Fixture::new();
-    fs::write(f.layout.root.join("GanganMouse.exe"), b"installed program").unwrap();
     fs::write(f.layout.root.join("bridge/worker.py"), b"local bridge").unwrap();
     Fixture::run(&f.seed, &["tag", "V-test"]);
     f.advance(&[("script.py", b"untagged task change\n")]);
-    let plan = check_git_with(&f.layout, &f.source, Branch::Main).unwrap();
-    assert!(plan.available && !plan.rebuild);
-    assert_eq!(plan.after, Fixture::run(&f.seed, &["rev-parse", "HEAD"]));
+    let plan = f.check(Branch::Main).unwrap();
+    assert!(plan.available && plan.release_reason().is_none());
+    let after = Fixture::run(&f.seed, &["rev-parse", "HEAD"]);
+    assert_eq!(plan.after, after);
     f.advance(&[("src/main.rs", b"fn main() { /* later commit */ }\n")]);
-    let result = install_with(&f.layout, &plan, |_, _, _| panic!("Python-only changes must not compile")).unwrap();
-    assert_eq!(result["after"], plan.after);
+    let result = install(&f.layout, plan).unwrap();
+    assert_eq!(result["after"], after);
     assert_eq!(fs::read(f.layout.upstream.join("script.py")).unwrap(), b"untagged task change\n");
     assert_eq!(fs::read(f.layout.root.join("bridge/worker.py")).unwrap(), b"local bridge");
-    assert!(check_git_with(&f.layout, &f.source, Branch::Main).unwrap().rebuild);
-    Fixture::run(&f.seed, &["tag", "-f", "V-test", &plan.after]);
-    let release = check_release_with(&f.layout, &f.source, Branch::Main, |_| Ok(vec![test_release()])).unwrap();
-    assert!(release.available && release.rebuild);
-    assert_eq!(release.after, plan.after);
+    let new_plan = f.check(Branch::Main).unwrap();
+    assert_eq!(new_plan.release_reason, Some(ReleaseReason::DesktopProgram));
+    assert!(install(&f.layout, new_plan).unwrap_err().contains(RELEASES_URL));
+    assert_eq!(git(&f.layout, &["rev-parse", "HEAD"]).unwrap(), after);
+    assert_eq!(fs::read_to_string(f.layout.root.join("runtime/gangan-core-revision")).unwrap(), after);
 }
-
 
 #[test]
 fn source_settings_round_trip_and_migrate_legacy_urls() {
@@ -263,57 +241,36 @@ fn malformed_source_settings_stop_updates_instead_of_falling_back() {
 }
 
 #[test]
-fn dev_check_selects_its_own_release_without_changing_origin_or_installing() {
+fn checks_dev_branch_without_changing_origin_or_installing() {
     let f = Fixture::new();
-    assert!(check_release_with(&f.layout, &f.source, Branch::Dev, |_| unreachable!()).err().unwrap().contains("尚未提供 dev"));
-    Fixture::run(&f.seed, &["tag", "V-main"]);
+    assert!(f.check(Branch::Dev).err().unwrap().contains("尚未提供 dev"));
     Fixture::run(&f.seed, &["checkout", "-b", "dev"]);
     f.advance(&[("script.py", b"dev source\n")]);
-    Fixture::run(&f.seed, &["tag", "V-test"]);
-    let plan = check_release_with(&f.layout, &f.source, Branch::Dev, |_| Ok(vec![
-        Release { tag: "V-main".into(), ..test_release() },
-        test_release(),
-    ])).unwrap();
-    assert_eq!(plan.label(), "V-test");
+    let plan = f.check(Branch::Dev).unwrap();
+    assert_eq!(plan.label(), &Fixture::run(&f.seed, &["rev-parse", "HEAD"])[..8]);
     assert_eq!(fs::read(f.layout.upstream.join("script.py")).unwrap(), b"original\n");
     f.advance(&[("script.py", b"later dev source\n")]);
-    Fixture::run(&f.seed, &["tag", "-f", "V-test"]);
-    let result = install_with(&f.layout, &plan, |_, commit, _| {
-        assert_eq!(commit, plan.after);
-        Ok(None)
-    }).unwrap();
+    let result = install(&f.layout, plan).unwrap();
     assert_eq!(result["branch"], "dev");
     assert_eq!(git(&f.layout, &["remote", "get-url", "origin"]).unwrap(), f.source);
     assert_eq!(fs::read(f.layout.upstream.join("script.py")).unwrap(), b"dev source\n");
 }
 
 #[test]
-fn downloaded_binary_replaces_executable_and_preserves_previous_copy() {
+fn installed_baseline_still_flags_desktop_and_runtime_changes_after_source_fast_forward() {
     let f = Fixture::new();
-    fs::write(f.layout.root.join("GanganMouse.exe"), b"old program").unwrap();
-    f.advance(&[("script.py", b"updated source\n")]);
-    let result = f.update_with(&f.settings(), |layout, _, _| {
-        fs::create_dir_all(layout.root.join("runtime/release-update")).unwrap();
-        let path = layout.root.join("runtime/release-update/download.exe");
-        fs::write(&path, b"new program").unwrap(); Ok(Some(PreparedUpdate { binary: path, toolkit: None }))
-    }).unwrap();
-    assert_eq!(result["restart_required"], true);
-    assert_eq!(fs::read(f.layout.root.join("GanganMouse.exe")).unwrap(), b"new program");
-    let backups: Vec<_> = fs::read_dir(f.layout.root.join("runtime/previous-executables")).unwrap().collect();
-    assert_eq!(backups.len(), 1);
-    assert_eq!(fs::read(backups[0].as_ref().unwrap().path()).unwrap(), b"old program");
-}
-
-#[test]
-fn install_failure_restores_runtime_and_leaves_retry_marker() {
-    let f = Fixture::new();
-    fs::write(f.layout.root.join("GanganMouse.exe"), b"old program").unwrap();
     let before = git(&f.layout, &["rev-parse", "HEAD"]).unwrap();
-    f.advance(&[("script.py", b"updated source\n")]);
-    assert!(f.update_with(&f.settings(), |layout, _, _| Ok(Some(PreparedUpdate { binary: layout.root.join("missing.exe"), toolkit: None }))).is_err());
-    assert_eq!(fs::read(f.layout.root.join("GanganMouse.exe")).unwrap(), b"old program");
+    let marker = f.layout.root.join("runtime/gangan-core-revision");
+    fs::write(&marker, &before).unwrap();
+    f.advance(&[("assets/task-catalog.json", b"{}\n"), ("requirements.txt", b"new dependency\n"),
+        ("script.py", b"updated script\n")]);
+    let after = fetch_branch(&f.layout, &f.source, Branch::Main).unwrap();
+    git(&f.layout, &["merge", "--ff-only", &after]).unwrap();
+    let plan = f.check(Branch::Main).unwrap();
+    assert!(plan.available);
+    assert_eq!(plan.release_reason, Some(ReleaseReason::DesktopProgramAndRuntime));
+    assert!(install(&f.layout, plan).unwrap_err().contains(RELEASES_URL));
+    assert_eq!(git(&f.layout, &["rev-parse", "HEAD"]).unwrap(), after);
+    assert_eq!(fs::read_to_string(&marker).unwrap(), before);
     assert_eq!(fs::read(f.layout.upstream.join("script.py")).unwrap(), b"original\n");
-    assert_eq!(fs::read_to_string(f.layout.root.join("runtime/gangan-core-revision")).unwrap(), before);
-    f.update().unwrap();
-    assert_eq!(fs::read(f.layout.upstream.join("script.py")).unwrap(), b"updated source\n");
 }
