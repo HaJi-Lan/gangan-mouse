@@ -86,13 +86,3 @@ jobs:
         run: |
           gh release create $env:RELEASE_TAG $env:BASE_ZIP "$env:BASE_ZIP.sha256" --target $env:GITHUB_SHA --title "肝肝鼠 $env:RELEASE_TAG" --generate-notes --latest
           if ($LASTEXITCODE -ne 0) { throw 'Cannot publish the Windows base release.' }
-
-  sync-gitee:
-    needs: publish
-    uses: ./.github/workflows/sync-gitee-release.yml
-    permissions:
-      contents: read
-    with:
-      tag: ${{ inputs.tag }}
-    secrets:
-      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
