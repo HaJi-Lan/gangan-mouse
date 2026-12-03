@@ -29,6 +29,8 @@ class ReleaseUpdateTests(unittest.TestCase):
             archive.writestr('GanganMouse/runtime/gangan-core-revision', self.commit)
             archive.writestr('GanganMouse/GanganMouse.exe', self.program)
             archive.writestr('GanganMouse/config/account.json', 'must not be extracted')
+            archive.writestr('GanganMouse/toolkit/python.exe', 'portable Python')
+            archive.writestr('GanganMouse/toolkit/Git/cmd/git.exe', 'portable Git')
         self.bundle = raw.getvalue()
         self.downloads = {'/bundle.zip': self.bundle}
         fixture = self
@@ -80,6 +82,14 @@ class ReleaseUpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SHA-256'):
             stage(self.root, self.commit, **package)
         self.assertFalse((self.root / 'runtime/release-update/GanganMouse.exe').exists())
+
+    def test_major_update_stages_runtime_without_extracting_user_files(self):
+        release, = self.resolve()
+        stage(self.root, self.commit, **release['package'], with_toolkit=True)
+        directory = self.root / 'runtime/release-update'
+        self.assertEqual((directory / 'toolkit/python.exe').read_text(), 'portable Python')
+        self.assertEqual((directory / 'toolkit/Git/cmd/git.exe').read_text(), 'portable Git')
+        self.assertFalse((self.root / 'config').exists())
 
     def test_requires_a_stable_release_with_one_verifiable_base(self):
         self.release['prerelease'] = True

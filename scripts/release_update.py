@@ -4,8 +4,9 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
+import shutil
 import struct
 import sys
 from tempfile import TemporaryDirectory
@@ -131,7 +132,34 @@ def read_checksum(url):
     return match[1].decode('ascii').lower()
 
 
-def stage(root, commit, urls, size=None, sha256=None, checksum_url=None):
+def extract_toolkit(bundle, destination):
+    required = {'python.exe', 'Git/cmd/git.exe'}
+    prefix = 'GanganMouse/toolkit/'
+    total = 0
+    with zipfile.ZipFile(bundle) as archive:
+        for member in archive.infolist():
+            if member.is_dir() or not member.filename.startswith(prefix):
+                continue
+            name = member.filename.removeprefix(prefix)
+            relative = PureWindowsPath(name)
+            if (relative.anchor or not relative.parts or '\\' in name
+                    or any(part in ('', '.', '..') or part.rstrip(' .') != part
+                           or re.search(r'[:*?"<>|\x00-\x1f]', part)
+                           or PureWindowsPath(part).is_reserved() for part in name.split('/'))):
+                raise ValueError('基础包中的运行环境路径无效')
+            total += member.file_size
+            if total > MAX_ARCHIVE:
+                raise ValueError('基础包中的运行环境超出允许大小')
+            target = destination.joinpath(*relative.parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(member) as source, target.open('xb') as output:
+                shutil.copyfileobj(source, output, BLOCK_SIZE)
+            required.discard(name)
+    if required:
+        raise ValueError('基础包缺少 Python 或 Git 运行环境')
+
+
+def stage(root, commit, urls, size=None, sha256=None, checksum_url=None, with_toolkit=False):
     directory = root / 'runtime' / 'release-update'
     directory.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix='download-', dir=directory) as temporary:
@@ -154,6 +182,11 @@ def stage(root, commit, urls, size=None, sha256=None, checksum_url=None):
             raise ValueError('基础包大小或 SHA-256 校验失败')
         program = Path(temporary) / 'GanganMouse.exe'
         extract_program(bundle, commit, program)
+        if with_toolkit:
+            toolkit = Path(temporary) / 'toolkit'
+            extract_toolkit(bundle, toolkit)
+            shutil.rmtree(directory / 'toolkit', ignore_errors=True)
+            toolkit.replace(directory / 'toolkit')
         program.replace(directory / 'GanganMouse.exe')
 
 
@@ -168,11 +201,12 @@ def main():
     stage_command.add_argument('root', type=Path)
     stage_command.add_argument('commit')
     stage_command.add_argument('package', type=json.loads)
+    stage_command.add_argument('--with-toolkit', action='store_true')
     args = parser.parse_args()
     if args.command == 'resolve':
         print(json.dumps(resolve(args.endpoint, args.platform, args.branch)))
     else:
-        stage(args.root, args.commit, **args.package)
+        stage(args.root, args.commit, **args.package, with_toolkit=args.with_toolkit)
 
 
 if __name__ == '__main__':

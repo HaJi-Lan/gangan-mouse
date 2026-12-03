@@ -952,6 +952,7 @@ impl Desktop {
         }
         window.show(ctx, |ui| {
             let previous = self.update_source.clone();
+            let previous_release = self.update_release;
             ui.add_enabled_ui(!checking, |ui| {
                 egui::Grid::new("update_source_options").spacing([14.0, 8.0]).show(ui, |ui| {
                     ui.label("更新地址");
@@ -970,9 +971,17 @@ impl Desktop {
                             }
                         });
                     ui.end_row();
+                    ui.label("更新方式");
+                    egui::ComboBox::from_id_salt("update_method").width(128.0)
+                        .selected_text(if self.update_release { "正式 Release" } else { "Git 提交" })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.update_release, false, "Git 提交");
+                            ui.selectable_value(&mut self.update_release, true, "正式 Release");
+                        });
+                    ui.end_row();
                 });
             });
-            if self.update_source != previous {
+            if self.update_source != previous || self.update_release != previous_release {
                 self.update_status = UpdateStatus::Idle;
             }
             ui.add_space(8.0);
@@ -986,12 +995,12 @@ impl Desktop {
                     false
                 }
                 UpdateStatus::Checked(Ok(Some(plan))) => {
-                    ui.colored_label(SUCCESS, format!("发现新版本 {}", plan.tag()));
-                    ui.label("确认后将停止当前任务并下载更新。");
+                    ui.colored_label(SUCCESS, format!("发现更新 {}", plan.label()));
+                    ui.label(plan.description());
                     true
                 }
                 UpdateStatus::Checked(Ok(None)) => {
-                    ui.label("当前已是所选分支的最新可用版本。");
+                    ui.label(if self.update_release { "没有更新的正式 Release。" } else { "没有可应用的新提交。" });
                     false
                 }
                 UpdateStatus::Checked(Err(error)) => {
@@ -1003,7 +1012,7 @@ impl Desktop {
                 if ui.add_enabled(!checking, egui::Button::new("检查更新")).clicked() {
                     let (sender, receiver) = mpsc::channel();
                     let result = self.update_source.save(&self.update_root).and_then(|()| {
-                        self.worker.tx.send(Work::CheckUpdate(self.update_source.clone(), sender))
+                        self.worker.tx.send(Work::CheckUpdate(self.update_source.clone(), self.update_release, sender))
                             .map_err(|_| "无法启动版本检查。".to_string())
                     });
                     self.update_status = match result {
@@ -1013,6 +1022,7 @@ impl Desktop {
                 }
                 if !ready && ui.add_enabled(!checking, egui::Button::new("恢复默认")).clicked() {
                     self.update_source = Source::default();
+                    self.update_release = false;
                     self.update_status = UpdateStatus::Idle;
                 }
                 if ready {
@@ -1028,7 +1038,7 @@ impl Desktop {
                                     self.online = false;
                                     self.states.clear();
                                     self.executions.clear();
-                                    self.message = "正在下载并校验肝肝鼠更新…".into();
+                                    self.message = "正在应用肝肝鼠更新…".into();
                                 }
                                 Err(_) => self.update_status = UpdateStatus::Checked(Err("无法启动更新。".into())),
                             }
@@ -1043,6 +1053,7 @@ impl Desktop {
         if !open || !self.show_update {
             self.show_update = false;
             self.update_status = UpdateStatus::Idle;
+            self.update_release = false;
             self.update_source = Source::load(&self.update_root).unwrap_or_default();
         }
     }

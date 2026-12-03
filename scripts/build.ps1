@@ -1,40 +1,41 @@
-﻿param([switch]$Release, [switch]$LocalBuild)
+﻿param([switch]$Release, [switch]$LocalBuild, [string]$StageExe, [string]$BuildLogDir)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
 # Rust canonical paths use verbatim prefixes, which Windows PowerShell 5.1
 # cannot pass through its provider-based Join-Path / Split-Path operations.
-$taskScriptRoot = $PSScriptRoot
-if ($taskScriptRoot.StartsWith('\\?\UNC\')) {
-    $taskScriptRoot = '\\' + $taskScriptRoot.Substring(8)
-} elseif ($taskScriptRoot.StartsWith('\\?\')) {
-    $taskScriptRoot = $taskScriptRoot.Substring(4)
+function Convert-BuildPath([string]$Path) {
+    if ($Path.StartsWith('\\?\UNC\')) { return '\\' + $Path.Substring(8) }
+    if ($Path.StartsWith('\\?\')) { return $Path.Substring(4) }
+    return $Path
 }
-$projectRoot = Split-Path $taskScriptRoot -Parent
+$projectRoot = Split-Path (Convert-BuildPath $PSScriptRoot) -Parent
 if (-not $LocalBuild) {
     throw 'Use the program updater or install the latest Windows base ZIP. Use -LocalBuild for development builds.'
 }
 Push-Location $projectRoot
 $taskTranscriptStarted = $false
 try {
-    $taskLogDir = Join-Path $projectRoot 'runtime'
+    $taskLogDir = if ($BuildLogDir) { Convert-BuildPath $BuildLogDir } else { Join-Path $projectRoot 'runtime' }
     New-Item -ItemType Directory -Path $taskLogDir -Force | Out-Null
     Start-Transcript -Path (Join-Path $taskLogDir 'build-latest.log') -Force | Out-Null
     $taskTranscriptStarted = $true
-    if (Test-Path '.build-tools/cargo/bin/cargo.exe') {
-        $env:RUSTUP_HOME = Join-Path $projectRoot '.build-tools/rustup'
-        $env:CARGO_HOME = Join-Path $projectRoot '.build-tools/cargo'
-        $env:PATH = "$projectRoot\.build-tools\cargo\bin;$env:PATH"
+    $taskToolsDir = if ($env:GANGAN_BUILD_TOOLS) { Convert-BuildPath $env:GANGAN_BUILD_TOOLS } else { Join-Path $projectRoot '.build-tools' }
+    $taskCargoBin = Join-Path $taskToolsDir 'cargo/bin'
+    if (Test-Path -LiteralPath (Join-Path $taskCargoBin 'cargo.exe')) {
+        $env:RUSTUP_HOME = Join-Path $taskToolsDir 'rustup'
+        $env:CARGO_HOME = Join-Path $taskToolsDir 'cargo'
+        $env:PATH = "$taskCargoBin;$env:PATH"
         $taskSysroot = & rustc --print sysroot
         if ($LASTEXITCODE -ne 0) { throw 'Cannot locate Rust toolchain.' }
         $taskLlvmBin = Join-Path $taskSysroot 'lib/rustlib/x86_64-pc-windows-gnu/bin'
-        $env:PATH = "$projectRoot\.build-tools\cargo\bin;$taskLlvmBin;$env:PATH"
+        $env:PATH = "$taskLlvmBin;$env:PATH"
         # The GNU distribution includes its system libraries and LLVM linker.
         $env:RUSTFLAGS = '-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes'
     }
-    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'Rust toolchain is missing. Restore the bundled .build-tools directory.' }
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'Rust toolchain is missing. Install it on PATH or configure GANGAN_BUILD_TOOLS.' }
     if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
-        foreach ($taskNativeCompiler in @((Join-Path $projectRoot '.build-tools/w64devkit/bin'), 'C:/msys64/mingw64/bin', 'C:/msys64/ucrt64/bin')) {
+        foreach ($taskNativeCompiler in @((Join-Path $taskToolsDir 'w64devkit/bin'), 'C:/msys64/mingw64/bin', 'C:/msys64/ucrt64/bin')) {
             if (Test-Path -LiteralPath (Join-Path $taskNativeCompiler 'gcc.exe')) {
                 $env:PATH = "$taskNativeCompiler;$env:PATH"
                 break
@@ -55,8 +56,13 @@ try {
     $global:LASTEXITCODE = $taskCargo.ExitCode
     if ($LASTEXITCODE -ne 0) { throw 'Rust compilation failed. See runtime/build-latest.log.' }
     $mode = if ($Release) { 'release' } else { 'debug' }
-    $taskBuildDir = Join-Path $projectRoot "target/$mode"
+    $taskTarget = if ($env:CARGO_TARGET_DIR) { Convert-BuildPath $env:CARGO_TARGET_DIR } else { Join-Path $projectRoot 'target' }
+    $taskBuildDir = Join-Path $taskTarget $mode
     $taskBuiltExe = Join-Path $taskBuildDir 'GanganMouse.exe'
+    if ($StageExe) {
+        Copy-Item -LiteralPath $taskBuiltExe -Destination (Convert-BuildPath $StageExe)
+        return
+    }
     $taskBundledLoader = Join-Path $projectRoot 'WebView2Loader.dll'
     $taskBuiltLoader = Join-Path $taskBuildDir 'WebView2Loader.dll'
     if (-not (Test-Path -LiteralPath $taskBuiltLoader) -or

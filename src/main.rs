@@ -38,6 +38,7 @@ struct Desktop {
     capture_backend_draft: Option<app_settings::CaptureBackend>,
     show_update: bool,
     update_status: ui::UpdateStatus,
+    update_release: bool,
     update_source: update::Source,
     update_root: std::path::PathBuf,
     restart_required: bool,
@@ -95,7 +96,7 @@ impl Desktop {
         Self {
             app_settings: app_settings.unwrap_or_default(), capture_backend_draft: None,
             update_root: layout.root.clone(), update_source: source.unwrap_or_default(), show_update: false,
-            update_status: ui::UpdateStatus::Idle,
+            update_status: ui::UpdateStatus::Idle, update_release: false,
             revision: update::revision(&layout), worker: Worker::new(layout, true), online: false,
             updating: false, message: "正在初始化任务运行环境…".into(),
             restart_required: false,
@@ -365,8 +366,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|arg| arg == "--check") {
         return check(layout).map_err(|e| std::io::Error::other(e).into());
     }
-    if std::env::args().any(|arg| arg == "--update") {
-        let result = update::sync(&layout).map_err(std::io::Error::other)?;
+    let update_release = std::env::args().any(|arg| arg == "--update-release");
+    if update_release || std::env::args().any(|arg| arg == "--update") {
+        let result = update::sync(&layout, update_release).map_err(std::io::Error::other)?;
         println!("{result}");
         return Ok(());
     }
@@ -384,7 +386,7 @@ fn main() {
     if let Err(error) = run() {
         eprintln!("{error}");
         #[cfg(windows)]
-        if !std::env::args().any(|arg| matches!(arg.as_str(), "--check" | "--update" | "--task-catalog" | "--native-worker" | "--task-worker")) {
+        if !std::env::args().any(|arg| matches!(arg.as_str(), "--check" | "--update" | "--update-release" | "--task-catalog" | "--native-worker" | "--task-worker")) {
             let message: Vec<u16> = format!("肝肝鼠启动失败：{error}\0").encode_utf16().collect();
             let title: Vec<u16> = "肝肝鼠\0".encode_utf16().collect();
             unsafe {

@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use std::{fs::{self, OpenOptions}, io::Write, path::Path, process::Command};
 
 mod source;
+mod build;
 pub use source::{Branch, Platform, Source};
 
 fn git_bytes(layout: &Layout, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -141,10 +142,16 @@ fn resolve_releases(layout: &Layout, source: &Source) -> Result<Vec<Release>, St
         .map_err(|error| format!("版本信息无效：{error}"))
 }
 
-fn prepare_binary(layout: &Layout, commit: &str, release: &Release) -> Result<std::path::PathBuf, String> {
+struct PreparedUpdate {
+    binary: std::path::PathBuf,
+    toolkit: Option<std::path::PathBuf>,
+}
+
+fn prepare_release(layout: &Layout, commit: &str, release: &Release) -> Result<PreparedUpdate, String> {
     let root = layout.root.to_str().ok_or("安装目录不是有效的 UTF-8 路径")?;
-    release_helper(layout, &["stage", root, commit, &release.package.to_string()])?;
-    Ok(layout.root.join("runtime/release-update/GanganMouse.exe"))
+    release_helper(layout, &["stage", root, commit, &release.package.to_string(), "--with-toolkit"])?;
+    let stage = layout.root.join("runtime/release-update");
+    Ok(PreparedUpdate { binary: stage.join("GanganMouse.exe"), toolkit: Some(stage.join("toolkit")) })
 }
 
 fn install_binary(layout: &Layout, staged: &Path) -> Result<(), String> {
@@ -174,9 +181,9 @@ fn install_binary(layout: &Layout, staged: &Path) -> Result<(), String> {
     result
 }
 
-pub fn sync(layout: &Layout) -> Result<Value, String> {
+pub fn sync(layout: &Layout, use_release: bool) -> Result<Value, String> {
     let source = Source::load(&layout.root)?;
-    let plan = find_update(layout, &source)?;
+    let plan = find_update(layout, &source, use_release)?;
     if plan.available {
         install(layout, plan)
     } else {
@@ -191,30 +198,51 @@ pub struct UpdatePlan {
     before: String,
     after: String,
     baseline: String,
-    release: Release,
+    release: Option<Release>,
+    rebuild: bool,
     available: bool,
 }
 
 impl UpdatePlan {
-    pub fn tag(&self) -> &str { &self.release.tag }
+    pub fn label(&self) -> &str {
+        self.release.as_ref().map_or(&self.after[..8], |release| &release.tag)
+    }
+
+    pub fn description(&self) -> &'static str {
+        if self.release.is_some() {
+            "确认后将停止当前任务并下载正式 Windows 基础包。"
+        } else if self.rebuild {
+            "确认后将停止当前任务，使用本机 Rust 工具链编译程序，再应用 Git 更新。"
+        } else {
+            "确认后将停止当前任务，并应用已检查的 Git 提交。"
+        }
+    }
 
     fn record(&self, files: Vec<String>) -> Value {
-        json!({"source":self.repository,"branch":self.branch.name(),"release":self.release.tag,
+        json!({"source":self.repository,"branch":self.branch.name(),"release":self.release.as_ref().map(|r| &r.tag),
             "before":self.before,"after":self.after,"files":files,"restart_required":self.available})
     }
 }
 
-fn find_update(layout: &Layout, source: &Source) -> Result<UpdatePlan, String> {
-    check_with(layout, source.platform.repository(), source.branch, |layout| resolve_releases(layout, source))
+fn find_update(layout: &Layout, source: &Source, use_release: bool) -> Result<UpdatePlan, String> {
+    let repository = source.platform.repository();
+    if use_release {
+        check_release_with(layout, repository, source.branch, |layout| resolve_releases(layout, source))
+    } else {
+        check_git_with(layout, repository, source.branch)
+    }
 }
 
-pub fn check(layout: &Layout, source: &Source) -> Result<Option<UpdatePlan>, String> {
-    let plan = find_update(layout, source)?;
+pub fn check(layout: &Layout, source: &Source, use_release: bool) -> Result<Option<UpdatePlan>, String> {
+    let plan = find_update(layout, source, use_release)?;
     Ok(plan.available.then_some(plan))
 }
 
 pub fn install(layout: &Layout, plan: UpdatePlan) -> Result<Value, String> {
-    install_with(layout, &plan, |layout, commit, release| prepare_binary(layout, commit, release).map(Some))
+    install_with(layout, &plan, |layout, commit, release| match release {
+        Some(release) => prepare_release(layout, commit, release).map(Some),
+        None => build::prepare(layout, commit).map(|binary| Some(PreparedUpdate { binary, toolkit: None })),
+    })
 }
 
 fn fetch_commit(layout: &Layout, repository: &str, reference: &str) -> Result<String, String> {
@@ -231,17 +259,22 @@ fn contains_commit(layout: &Layout, tip: &str, commit: &str) -> Result<bool, Str
     git(layout, &["rev-list", "-1", &format!("{tip}..{commit}")]).map(|commits| commits.is_empty())
 }
 
-fn select_release(layout: &Layout, repository: &str, branch: Branch,
-    resolve: impl FnOnce(&Layout) -> Result<Vec<Release>, String>) -> Result<(Release, String), String> {
+fn fetch_branch(layout: &Layout, repository: &str, branch: Branch) -> Result<String, String> {
     let name = branch.name();
-    let tip = fetch_commit(layout, repository, &format!("refs/heads/{name}"))
+    fetch_commit(layout, repository, &format!("refs/heads/{name}"))
         .map_err(|error| {
             if error.contains("couldn't find remote ref") {
                 format!("所选更新平台尚未提供 {name} 分支。")
             } else {
                 format!("无法获取 {name} 分支。\n{error}")
             }
-        })?;
+        })
+}
+
+fn select_release(layout: &Layout, repository: &str, branch: Branch,
+    resolve: impl FnOnce(&Layout) -> Result<Vec<Release>, String>) -> Result<(Release, String), String> {
+    let name = branch.name();
+    let tip = fetch_branch(layout, repository, branch)?;
     let main = if branch == Branch::Dev {
         Some(fetch_commit(layout, repository, "refs/heads/main")?)
     } else {
@@ -285,14 +318,6 @@ fn local_revision(layout: &Layout, repository: &str) -> Result<(String, String),
     Ok((branch, git(layout, &["rev-parse", "HEAD"])?))
 }
 
-fn require_clean_source(layout: &Layout) -> Result<(), String> {
-    if git(layout, &["status", "--porcelain"])?.is_empty() {
-        Ok(())
-    } else {
-        Err("肝肝鼠目录存在本地修改，已取消更新。".into())
-    }
-}
-
 fn installed_revision(layout: &Layout, before: &str) -> Result<String, String> {
     match fs::read_to_string(layout.root.join("runtime/gangan-core-revision")) {
         Ok(value) => Ok(value.trim().to_string()),
@@ -301,33 +326,58 @@ fn installed_revision(layout: &Layout, before: &str) -> Result<String, String> {
     }
 }
 
-fn check_with(layout: &Layout, repository: &str, branch: Branch,
+fn installed_release(layout: &Layout, baseline: &str) -> Result<String, String> {
+    match fs::read_to_string(layout.root.join("runtime/gangan-release-revision")) {
+        Ok(value) => Ok(value.trim().to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(baseline.into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn check_git_with(layout: &Layout, repository: &str, branch: Branch) -> Result<UpdatePlan, String> {
+    check_with(layout, repository, branch, || Ok((None, fetch_branch(layout, repository, branch)?)))
+}
+
+fn check_release_with(layout: &Layout, repository: &str, branch: Branch,
     resolve: impl FnOnce(&Layout) -> Result<Vec<Release>, String>) -> Result<UpdatePlan, String> {
+    check_with(layout, repository, branch, || {
+        let (release, commit) = select_release(layout, repository, branch, resolve)?;
+        Ok((Some(release), commit))
+    })
+}
+
+fn check_with(layout: &Layout, repository: &str, branch: Branch,
+    target: impl FnOnce() -> Result<(Option<Release>, String), String>) -> Result<UpdatePlan, String> {
     let (local_branch, before) = local_revision(layout, repository)?;
     let baseline = installed_revision(layout, &before)?;
     if ![40, 64].contains(&baseline.len()) || !baseline.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("任务版本记录无效，已取消更新。".into());
     }
-    let (release, after) = select_release(layout, repository, branch, resolve)?;
-    let available = if contains_commit(layout, &after, &before)? {
-        before != after || baseline != after || !layout.root.join("GanganMouse.exe").is_file()
+    let (release, after) = target()?;
+    let release_available = release.is_some() && installed_release(layout, &baseline)? != after;
+    let available = if contains_commit(layout, &after, &before)? && contains_commit(layout, &after, &baseline)? {
+        before != after || baseline != after || release_available || !layout.root.join("GanganMouse.exe").is_file()
     } else if contains_commit(layout, &before, &after)? && contains_commit(layout, &baseline, &after)? {
         false
     } else {
         return Err("当前源码包含所选版本之外的提交，无法快进更新。".into());
     };
-    if available {
-        require_clean_source(layout)?;
+    if available && release.is_none() {
         check_dependencies(layout, &before, &baseline, &after)?;
     }
-    Ok(UpdatePlan { repository: repository.into(), branch, local_branch, before, after, baseline, release, available })
+    // Compare with the installed revision so an interrupted update can rebuild on retry.
+    let rebuild = available && (release.is_some() || !layout.root.join("GanganMouse.exe").is_file()
+        || !git_bytes(layout, &["diff", "--name-only", &baseline, &after, "--", "src", "build.rs",
+            "Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml",
+            "assets/app.ico", "assets/app-icon.rgba", "assets/task-catalog.json"])?.is_empty());
+    Ok(UpdatePlan { repository: repository.into(), branch, local_branch, before, after, baseline, release, available, rebuild })
 }
 
 fn check_dependencies(layout: &Layout, before: &str, baseline: &str, after: &str) -> Result<(), String> {
     for base in [before, baseline] {
         for path in ["requirements.txt", "requirements-in.txt"] {
             if !git(layout, &["diff", base, after, "--", path])?.is_empty() {
-                return Err("Python 依赖已变化，请解压新版基础包以使用对应的运行环境。".into());
+                return Err("Python 依赖已变化，请使用「正式 Release」更新到带有对应运行环境的版本。".into());
             }
         }
     }
@@ -335,45 +385,77 @@ fn check_dependencies(layout: &Layout, before: &str, baseline: &str, after: &str
 }
 
 fn install_with(layout: &Layout, plan: &UpdatePlan,
-    prepare: impl FnOnce(&Layout, &str, &Release) -> Result<Option<std::path::PathBuf>, String>) -> Result<Value, String> {
+    prepare: impl FnOnce(&Layout, &str, Option<&Release>) -> Result<Option<PreparedUpdate>, String>) -> Result<Value, String> {
     let UpdatePlan { repository, local_branch, before, after, baseline, release, .. } = plan;
     let verify_local = || {
         let (branch, head) = local_revision(layout, repository)?;
         if &branch != local_branch || &head != before || installed_revision(layout, before)? != *baseline {
             return Err("本地版本已变化，请重新检查更新。".into());
         }
-        require_clean_source(layout)
+        Ok::<(), String>(())
     };
     verify_local()?;
     if !plan.available {
         return Ok(plan.record(vec![]));
     }
     let changes = runtime_changes(layout, baseline, after)?;
-    let replace_binary = !layout.root.join("GanganMouse.exe").is_file() || baseline != after;
-    let binary = if replace_binary { prepare(layout, after, release)? } else { None };
+    let prepared = if plan.rebuild { prepare(layout, after, release.as_ref())? } else { None };
     verify_local()?;
-    let changes = if binary.is_some() { runtime_changes(layout, baseline, after)? } else { changes };
+    let changes = if prepared.is_some() { runtime_changes(layout, baseline, after)? } else { changes };
     let files = git_bytes(layout, &["diff", "--name-only", "-z", before, after])?;
     let files: Vec<_> = files.split(|b| *b == 0).filter(|name| !name.is_empty()).map(|name| String::from_utf8_lossy(name).to_string()).collect();
     let state = layout.root.join("runtime");
     let marker = state.join("gangan-core-revision");
+    let release_marker = state.join("gangan-release-revision");
     fs::create_dir_all(&state).map_err(|e| e.to_string())?;
     let mut history = OpenOptions::new().create(true).append(true).open(state.join("update-history.jsonl")).map_err(|e| e.to_string())?;
     // Keep the installed version marker until both runtime and binary are installed.
-    fs::write(&marker, baseline).map_err(|e| e.to_string())?;
-    git(layout, &["merge", "--ff-only", after])?;
+    let write_revision = |path: &Path, revision: &str| {
+        crate::native::config_file::replace(path, revision.as_bytes()).map_err(|e| e.to_string())
+    };
+    if !release_marker.exists() {
+        write_revision(&release_marker, baseline)?;
+    }
+    write_revision(&marker, baseline)?;
+    git(layout, &["merge", "--ff-only", "--no-overwrite-ignore", after])
+        .map_err(|error| format!("无法应用 Git 更新，请检查本地修改或冲突。\n{error}"))?;
     install_core(layout, &changes)?;
-    if let Some(binary) = binary {
-        if let Err(error) = install_binary(layout, &binary) {
+    if let Some(prepared) = prepared {
+        let result = install_prepared(layout, &prepared);
+        let _ = fs::remove_file(&prepared.binary);
+        if let Err(error) = result {
             for change in changes.iter().rev() { write_core(&layout.upstream, &change.name, &change.previous)?; }
             return Err(error);
         }
-        let _ = fs::remove_file(binary);
     }
-    fs::write(&marker, after).map_err(|e| format!("更新已完成，但任务版本记录失败：{e}"))?;
+    write_revision(&marker, after).map_err(|e| format!("更新已完成，但任务版本记录失败：{e}"))?;
+    if release.is_some() {
+        write_revision(&release_marker, after).map_err(|e| format!("更新已完成，但正式版本记录失败：{e}"))?;
+    }
     let record = plan.record(files);
     writeln!(history, "{record}").map_err(|e| format!("更新已完成，但记录失败：{e}"))?;
     Ok(record)
+}
+
+fn install_prepared(layout: &Layout, prepared: &PreparedUpdate) -> Result<(), String> {
+    let Some(toolkit) = &prepared.toolkit else {
+        return install_binary(layout, &prepared.binary);
+    };
+    let current = layout.python.parent().ok_or("无法确定当前运行环境的位置。")?;
+    let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| error.to_string())?.as_nanos();
+    let backup = toolkit.with_file_name(format!("previous-toolkit-{timestamp}"));
+    fs::rename(current, &backup).map_err(|error| format!("无法备份当前运行环境：{error}"))?;
+    if let Err(error) = fs::rename(toolkit, current) {
+        fs::rename(&backup, current).map_err(|failure| format!("无法恢复运行环境：{failure}"))?;
+        return Err(format!("无法替换运行环境：{error}"));
+    }
+    if let Err(error) = install_binary(layout, &prepared.binary) {
+        fs::rename(current, toolkit).and_then(|()| fs::rename(&backup, current))
+            .map_err(|failure| format!("{error}。无法恢复运行环境：{failure}"))?;
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub fn revision(layout: &Layout) -> String {
