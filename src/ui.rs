@@ -143,16 +143,16 @@ fn desktop_window_rows<'a>(
                     ui.add(egui::Label::new(RichText::new(&window.title).strong()).wrap());
                     ui.label(RichText::new(window.details()).size(12.0).color(MUTED))
                         .on_hover_text(format!("HWND {:#X}", window.hwnd));
-                    ui.add_space(3.0);
+                    ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         if selected {
                             ui.colored_label(ACCENT, "已绑定");
-                            if ui.add_enabled(editable, egui::Button::new("校准尺寸").small()).clicked() {
+                            if ui.add_enabled(editable, egui::Button::new("校准尺寸")).clicked() {
                                 next_target = Some(window.target.as_str());
                             }
                         } else if let Some(owner) = &window.owner {
                             ui.label(RichText::new(format!("{owner} 使用中")).size(12.0).color(MUTED));
-                        } else if ui.add_enabled(editable, egui::Button::new("绑定").small()).clicked() {
+                        } else if ui.add_enabled(editable, egui::Button::new("绑定")).clicked() {
                             next_target = Some(window.target.as_str());
                         }
                         if let Some(sync) = sync.as_deref_mut() {
@@ -167,13 +167,14 @@ fn desktop_window_rows<'a>(
                             if marked {
                                 if sync.primary.as_deref() == Some(window.target.as_str()) {
                                     ui.colored_label(ACCENT, "主窗口");
-                                } else if ui.add_enabled(editable, egui::Button::new("设为主窗口").small()).clicked() {
+                                } else if ui.add_enabled(editable, egui::Button::new("设为主窗口")).clicked() {
                                     sync.primary = Some(window.target.clone());
                                 }
                             }
                         }
                     });
                 });
+            ui.add_space(4.0);
         });
     }
     next_target
@@ -391,58 +392,83 @@ impl Desktop {
         match tab {
             WorkspaceTab::Settings => self.settings_panel(ui),
             WorkspaceTab::Execution => self.execution_panel(ui, running),
-            WorkspaceTab::Windows => {
-                egui::ScrollArea::vertical().id_salt("desktop_windows_panel").show(ui, |ui| {
-                    self.desktop_window_picker(ui, running);
-                });
-            }
+            WorkspaceTab::Windows => self.desktop_window_picker(ui, running),
             WorkspaceTab::Logs => self.logs_panel(ui, ctx),
         }
     }
     fn execution_panel(&mut self, ui: &mut egui::Ui, running: bool) {
         if self.selected.is_empty() { ui.label("选择配置后查看运行状态。"); return; }
         egui::ScrollArea::vertical().id_salt("execution_status").show(ui, |ui| {
-            let execution = self.executions.get(&self.selected).cloned().unwrap_or_default();
-            ui.label(RichText::new("当前执行").size(12.0).color(MUTED));
-            if running && !execution.task.is_empty() {
-                ui.add(egui::Label::new(RichText::new(self.label(&execution.task)).size(17.0).strong()).wrap());
-                if execution.owner != execution.task && !execution.owner.is_empty() {
-                    ui.label(format!("所属任务：{}", self.label(&execution.owner)));
+            let idle = crate::execution::Execution::default();
+            let execution = self.executions.get(&self.selected).unwrap_or(&idle);
+            egui::Frame::none().fill(SURFACE).rounding(6.0).inner_margin(10.0).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("当前执行").small().color(MUTED));
+                    let task = if !running {
+                        "暂无运行任务".into()
+                    } else if !execution.task.is_empty() {
+                        self.label(&execution.task)
+                    } else if execution.owner.is_empty() {
+                        "等待调度".into()
+                    } else {
+                        format!("{} · 阶段间等待", self.label(&execution.owner))
+                    };
+                    ui.label(RichText::new(task).size(16.0).strong());
+                    if running && execution.scrolls_started.is_some() {
+                        ui.label(RichText::new(format!("绘卷总计 {}", execution.elapsed())).color(ACCENT));
+                    } else if running && !execution.task.is_empty() {
+                        ui.label(RichText::new(format!("已运行 {}", execution.elapsed())).color(ACCENT));
+                    }
+                });
+                if running && !execution.task.is_empty() && !execution.owner.is_empty() && execution.owner != execution.task {
+                    ui.small(format!("所属任务：{}", self.label(&execution.owner)));
                 }
-                if execution.scrolls_started.is_none() {
-                    ui.label(RichText::new(format!("本次已执行 {}", execution.elapsed())).color(ACCENT));
-                }
-            } else if running {
-                ui.label(RichText::new(if execution.owner.is_empty() { "等待调度".into() } else { format!("{} · 阶段间等待", self.label(&execution.owner)) }).strong());
-            } else { ui.label("暂无执行中的任务"); }
-            if running && execution.scrolls_started.is_some() {
-                ui.label(RichText::new(format!("绘卷总运行时间 {}", execution.elapsed())).color(ACCENT));
-            }
-            ui.add_space(5.0); ui.separator();
+            });
+            ui.add_space(8.0);
             let dirty = self.editor.count(&self.selected) > 0;
             self.preview.show(ui, &self.worker, running, dirty);
-            ui.add_space(5.0); ui.separator();
+            ui.add_space(9.0);
             ui.label(RichText::new("接下来的任务").strong());
             let upcoming = execution.upcoming();
             if upcoming.is_empty() { ui.label(RichText::new("等待调度信息").size(13.0).color(MUTED)); }
-            for (task, status) in upcoming {
-                egui::Frame::none().fill(BACKGROUND).rounding(4.0).inner_margin(8.0).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(self.label(&task));
-                    ui.label(RichText::new(status).size(12.0).color(MUTED));
-                });
-                ui.add_space(5.0);
+            for (index, (task, status)) in upcoming.into_iter().enumerate() {
+                let fill = if index % 2 == 0 { SURFACE } else { Color32::TRANSPARENT };
+                egui::Frame::none().fill(fill).rounding(4.0)
+                    .inner_margin(egui::Margin::symmetric(9.0, 5.0)).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let width = ui.available_width() - ui.spacing().item_spacing.x;
+                            let status_width = (width * 0.52).min(146.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(width - status_width, 0.0),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(width - status_width);
+                                    ui.add(egui::Label::new(self.label(&task)).wrap());
+                                },
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                ui.add(egui::Label::new(RichText::new(status).small().color(MUTED)).wrap());
+                            });
+                        });
+                    });
             }
             let mut others: Vec<_> = self.states.iter().filter(|(name, state)| **state != 0 && *name != &self.selected).map(|(name, _)| name.clone()).collect();
             others.sort();
             if !others.is_empty() {
-                ui.add_space(5.0); ui.separator(); ui.label(RichText::new("其他运行配置").strong());
-                for name in others {
-                    let task = self.executions.get(&name).map(|e| self.label(&e.task)).filter(|t| !t.is_empty()).unwrap_or_else(|| "等待调度".into());
-                    if ui.add_enabled(!self.busy(), egui::Button::new(format!("{name} · {task}"))).clicked() {
-                        self.selected = name; self.groups = Value::Null; self.schema();
+                ui.add_space(8.0);
+                ui.strong("其他运行配置");
+                ui.horizontal_wrapped(|ui| {
+                    for name in others {
+                        let task = self.executions.get(&name).map(|e| self.label(&e.task))
+                            .filter(|t| !t.is_empty()).unwrap_or_else(|| "等待调度".into());
+                        if ui.add_enabled(!self.busy(), egui::Button::new(format!("{name} · {task}")).wrap()).clicked() {
+                            self.selected = name;
+                            self.groups = Value::Null;
+                            self.schema();
+                        }
                     }
-                }
+                });
             }
         });
     }
@@ -452,18 +478,19 @@ impl Desktop {
             return;
         };
         let editable = self.editable();
-        let any_running = self.states.values().any(|state| *state != 0);
-        let refresh = ui.horizontal_wrapped(|ui| {
-            ui.strong("桌面版目标");
-            ui.add_enabled(editable, egui::Button::new("刷新窗口列表").small()).clicked()
-        }).inner;
         let windows = self.desktop_windows.as_ref()
             .filter(|(config, _)| config == &self.selected)
             .map(|(_, windows)| windows.as_slice());
+        let refresh = ui.horizontal_wrapped(|ui| {
+            let label = windows.map_or_else(|| "桌面窗口".into(), |windows| format!("桌面窗口 · {}", windows.len()));
+            ui.strong(label);
+            ui.add_enabled(editable, egui::Button::new("刷新窗口列表")).clicked()
+        }).inner;
         #[cfg(windows)]
-        let mut stop_sync = false;
-        #[cfg(windows)]
-        {
+        let stop_sync = egui::Frame::none().fill(SURFACE).rounding(6.0).inner_margin(10.0).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let mut stop_sync = false;
+            let any_running = self.states.values().any(|state| *state != 0);
             let sync = &mut self.mouse_sync_selection;
             let mut enabled = self.mouse_sync.is_some();
             let targets: Vec<_> = windows.into_iter().flatten()
@@ -471,8 +498,12 @@ impl Desktop {
                 .map(|window| window.target.clone()).collect();
             let primary_available = sync.primary.as_ref().is_none_or(|primary| targets.contains(primary));
             let can_toggle = editable && (enabled || (!any_running && targets.len() >= 2 && primary_available));
-            ui.add_space(4.0);
-            if ui.add_enabled(can_toggle, egui::Checkbox::new(&mut enabled, "鼠标同步")).changed() {
+            let toggle = ui.horizontal_wrapped(|ui| {
+                let toggle = ui.add_enabled(can_toggle, egui::Checkbox::new(&mut enabled, "鼠标同步")).changed();
+                ui.label(RichText::new(format!("已选 {} 个", targets.len())).small().color(MUTED));
+                toggle
+            }).inner;
+            if toggle {
                 if enabled {
                     self.error = None;
                     self.pending_action = Some("mouse_sync_begin".into());
@@ -495,7 +526,7 @@ impl Desktop {
             }
             if self.mouse_sync.is_some() {
                 ui.small("同步调整已勾选窗口的客户区");
-                let can_resize = editable && !stop_sync && !self.busy();
+                let can_resize = editable && !stop_sync;
                 ui.horizontal_wrapped(|ui| {
                     for (resolution, label) in [(720, "720p"), (480, "480p"), (360, "360p")] {
                         if ui.add_enabled(can_resize && self.pending_action.is_none(), egui::Button::new(label)).clicked() {
@@ -511,17 +542,19 @@ impl Desktop {
             } else if windows.is_some_and(|windows| windows.len() >= 2) {
                 ui.small("勾选至少两个窗口，可指定一个主窗口。同分辨率的窗口才会同步点击。");
             }
+            stop_sync
+        }).inner;
+        if running {
+            ui.small("切换窗口会中断当前任务，并用所选窗口重新调度。");
         }
-        ui.add_space(6.0);
+        ui.add_space(5.0);
         let binding_editable = editable && !self.mouse_sync_active() && !self.busy();
         #[cfg(windows)]
         let sync = Some(&mut self.mouse_sync_selection);
         #[cfg(not(windows))]
         let sync = None;
-        let next_target = desktop_window_rows(ui, windows, target, binding_editable, sync).map(str::to_owned);
-        if running {
-            ui.small("切换窗口会中断当前任务，并用所选窗口重新调度。");
-        }
+        let next_target = egui::ScrollArea::vertical().id_salt("desktop_windows_panel").auto_shrink([false, false])
+            .show(ui, |ui| desktop_window_rows(ui, windows, target, binding_editable, sync).map(str::to_owned)).inner;
 
         #[cfg(windows)]
         if stop_sync {
@@ -696,38 +729,54 @@ impl Desktop {
         }
     }
     fn logs_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.show_all_logs, "所有配置");
-            ui.checkbox(&mut self.errors_only, "只看异常");
-            ui.checkbox(&mut self.follow_logs, "跟随最新");
+        egui::Frame::none().fill(SURFACE).rounding(6.0)
+            .inner_margin(egui::Margin::symmetric(10.0, 7.0)).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut self.show_all_logs, "所有配置");
+                    ui.checkbox(&mut self.errors_only, "只看异常");
+                    ui.checkbox(&mut self.follow_logs, "跟随最新");
+                });
         });
         ui.horizontal_wrapped(|ui| {
-                if ui.small_button("复制").clicked() {
-                    ctx.copy_text(self.visible_logs().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n"));
-                    self.message = "日志已复制".into();
+            if ui.button("复制").clicked() {
+                ctx.copy_text(self.visible_logs().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n"));
+                self.message = "日志已复制".into();
+            }
+            if ui.button("清空显示").clicked() {
+                self.logs.clear();
+            }
+            if ui.add_enabled(self.online && self.pending_action.is_none() && !self.selected.is_empty(), egui::Button::new("导出诊断日志")).clicked() {
+                self.pending_action = Some("export_logs".into());
+                self.worker.request(json!({"command":"export_logs","config":self.selected}));
+                self.message = "正在提取近期日志与识别裁片…".into();
+            }
+            if ui.button("打开日志目录").clicked() {
+                let directory = self.update_root.join("runtime/diagnostics");
+                if let Err(error) = std::fs::create_dir_all(&directory).and_then(|_| std::process::Command::new("explorer.exe").arg(&directory).spawn().map(|_| ())) {
+                    self.error = Some(format!("无法打开日志目录：{error}"));
                 }
-                if ui.small_button("清空显示").clicked() { self.logs.clear(); }
-                if ui.add_enabled(self.online && self.pending_action.is_none() && !self.selected.is_empty(), egui::Button::new("导出诊断日志").small()).clicked() {
-                    self.pending_action = Some("export_logs".into());
-                    self.worker.request(json!({"command":"export_logs","config":self.selected}));
-                    self.message = "正在提取近期日志与识别裁片…".into();
-                }
-                if ui.small_button("打开日志目录").clicked() {
-                    let directory = self.update_root.join("runtime/diagnostics");
-                    if let Err(error) = std::fs::create_dir_all(&directory).and_then(|_| std::process::Command::new("explorer.exe").arg(&directory).spawn().map(|_| ())) {
-                        self.error = Some(format!("无法打开日志目录：{error}"));
-                    }
-                }
-        });
-        ui.separator();
-        egui::ScrollArea::vertical().id_salt("log_lines").auto_shrink([false, false]).stick_to_bottom(self.follow_logs).show(ui, |ui| {
-            let mut lines = self.visible_logs().peekable();
-            if lines.peek().is_none() { ui.small("没有符合当前筛选的日志。"); }
-            for line in lines {
-                ui.add(egui::Label::new(RichText::new(&line.text).monospace().size(12.0)
-                    .color(if line.warning { Color32::from_rgb(156, 88, 18) } else { MUTED })).wrap());
             }
         });
+        ui.add_space(5.0);
+        egui::Frame::none().fill(PANEL).stroke(egui::Stroke::new(1.0_f32, BORDER)).rounding(6.0)
+            .inner_margin(egui::Margin::symmetric(9.0, 7.0)).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("log_lines").auto_shrink([false, false])
+                    .stick_to_bottom(self.follow_logs).show(ui, |ui| {
+                        let mut lines = self.visible_logs().peekable();
+                        if lines.peek().is_none() {
+                            ui.label(RichText::new("没有符合当前筛选的日志。").small().color(MUTED));
+                        }
+                        for line in lines {
+                            let color = if line.warning { Color32::from_rgb(156, 88, 18) } else { INK };
+                            let mut content = RichText::new(&line.text).monospace().size(13.0).color(color);
+                            if line.warning {
+                                content = content.background_color(Color32::from_rgb(255, 243, 220));
+                            }
+                            ui.add(egui::Label::new(content).wrap());
+                        }
+                    });
+            });
     }
     fn visible_logs(&self) -> impl Iterator<Item = &super::LogLine> {
         self.logs.iter().filter(|line| {
@@ -831,8 +880,8 @@ impl eframe::App for Desktop {
             .show(ctx, |ui| self.task_navigation(ui, compact));
         if !compact {
             egui::SidePanel::right("workspace_details")
-                .default_width(360.0)
-                .width_range(300.0..=(width * 0.37).max(300.0))
+                .default_width((width * 0.36).min(460.0))
+                .width_range(300.0..=width * 0.45)
                 .frame(panel_frame(PANEL))
                 .show(ctx, |ui| self.workspace_panel(ui, ctx, false, running));
         }

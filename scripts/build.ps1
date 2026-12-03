@@ -55,7 +55,14 @@ try {
     $global:LASTEXITCODE = $taskCargo.ExitCode
     if ($LASTEXITCODE -ne 0) { throw 'Rust compilation failed. See runtime/build-latest.log.' }
     $mode = if ($Release) { 'release' } else { 'debug' }
-    $taskBuiltExe = Join-Path $projectRoot "target/$mode/GanganMouse.exe"
+    $taskBuildDir = Join-Path $projectRoot "target/$mode"
+    $taskBuiltExe = Join-Path $taskBuildDir 'GanganMouse.exe'
+    $taskBundledLoader = Join-Path $projectRoot 'WebView2Loader.dll'
+    $taskBuiltLoader = Join-Path $taskBuildDir 'WebView2Loader.dll'
+    if (-not (Test-Path -LiteralPath $taskBuiltLoader) -or
+        (Get-FileHash -LiteralPath $taskBuiltLoader).Hash -ne (Get-FileHash -LiteralPath $taskBundledLoader).Hash) {
+        Copy-Item -LiteralPath $taskBundledLoader -Destination $taskBuiltLoader -Force
+    }
     $taskInstalledExe = Join-Path $projectRoot 'GanganMouse.exe'
     $taskPreviousDir = Join-Path $projectRoot '.build-tools/previous-executables'
     New-Item -ItemType Directory -Path $taskPreviousDir -Force | Out-Null

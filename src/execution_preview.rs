@@ -148,24 +148,39 @@ impl Preview {
         running: bool,
         dirty: bool,
     ) {
-        ui.strong("目标画面");
         self.refresh(ui.ctx(), worker);
+        let width = ui.available_width();
+        let height = (width * 9.0 / 16.0).min(304.0);
+        let (stage, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
         if let Some(image) = &self.frame {
+            ui.painter().rect_filled(stage, 6.0, egui::Color32::from_rgb(26, 38, 52));
             let size = image.size_vec2();
-            let scale = (ui.available_width() / size.x).min(240.0 / size.y);
-            ui.image((image.id(), size * scale));
+            let scale = (width / size.x).min(height / size.y);
+            let image_rect = egui::Rect::from_center_size(stage.center(), size * scale);
+            egui::Image::new((image.id(), size * scale)).rounding(6.0).paint_at(ui, image_rect);
             if let Some(window) = &self.window {
                 let title = if window.title.is_empty() { "无标题" } else { &window.title };
-                ui.small(format!("窗口  {title} · HWND {:#X} · PID {}", window.hwnd, window.pid));
+                ui.add(egui::Label::new(egui::RichText::new(title).small()).truncate())
+                    .on_hover_text(format!("{title}\nHWND {:#X} · PID {}", window.hwnd, window.pid));
             }
-        } else if let Some(error) = &self.error {
-            ui.label(error);
-        } else if running {
-            ui.small("等待任务绑定窗口…");
-        } else if self.target.is_some() {
-            ui.small("正在查找配置的目标窗口…");
         } else {
-            ui.small("等待运行环境连接…");
+            ui.painter().rect_filled(stage, 6.0, egui::Color32::from_rgb(239, 243, 247));
+            let message = self.error.as_deref().unwrap_or(if running {
+                "等待任务绑定窗口…"
+            } else if self.target.is_some() {
+                "正在查找配置的目标窗口…"
+            } else {
+                "等待运行环境连接…"
+            });
+            let label = egui::Label::new(message).wrap().halign(egui::Align::Center);
+            let mut placeholder = ui.new_child(egui::UiBuilder::new()
+                .max_rect(stage.shrink(12.0))
+                .layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)));
+            placeholder.set_clip_rect(ui.clip_rect().intersect(stage));
+            placeholder.add(label);
+            if self.error.is_some() {
+                response.on_hover_text(message);
+            }
         }
         if dirty && !running {
             ui.small("预览使用已保存的配置。");
