@@ -119,10 +119,13 @@ class Runtime:
                     or not all(isinstance(target, str) and target in available for target in targets)
                     or len(set(targets)) != len(targets)):
                 raise ValueError('请选择至少两个有效的同步窗口')
+            primary = request.get('primary')
+            if primary is not None and primary not in targets:
+                raise ValueError('主窗口必须是已勾选的同步窗口')
             if self.mouse_sync_targets:
                 raise ValueError('鼠标同步已开启')
             self.mouse_sync_targets = tuple(targets)
-            return dict(targets=targets)
+            return dict(targets=targets, primary=primary)
         if command == 'mouse_sync_resize':
             if not self.mouse_sync_targets or self.processes:
                 raise ValueError('请先开启鼠标同步并停止所有脚本任务')

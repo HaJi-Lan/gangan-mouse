@@ -1,7 +1,7 @@
-use super::{Desktop, editor::{Draft, Key}, help, runtime::Work};
+use super::{Desktop, editor::{Draft, Editor, Key}, help, runtime::Work, update::{Branch, Platform, Source, UpdatePlan}};
 use eframe::egui::{self, Color32, RichText};
 use serde_json::{json, Value};
-use std::{collections::HashSet, time::Duration};
+use std::{collections::{HashMap, HashSet}, sync::mpsc::{self, Receiver, TryRecvError}, time::Duration};
 
 const BACKGROUND: Color32 = Color32::from_rgb(243, 246, 249);
 const PANEL: Color32 = Color32::from_rgb(255, 255, 255);
@@ -23,6 +23,12 @@ pub(super) enum WorkspaceTab {
     Logs,
 }
 
+pub(super) enum UpdateStatus {
+    Idle,
+    Checking(Receiver<Result<Option<UpdatePlan>, String>>),
+    Checked(Result<Option<UpdatePlan>, String>),
+}
+
 fn primary_button(label: &str) -> egui::Button<'_> {
     egui::Button::new(RichText::new(label).strong().color(PANEL))
         .fill(ACCENT)
@@ -31,6 +37,20 @@ fn primary_button(label: &str) -> egui::Button<'_> {
 
 fn panel_frame(fill: Color32) -> egui::Frame {
     egui::Frame::none().fill(fill).inner_margin(egui::Margin::symmetric(14.0, 12.0))
+}
+
+struct TaskEntry<'a> {
+    task: &'a str,
+    enabled: bool,
+    modified: bool,
+}
+
+impl<'a> TaskEntry<'a> {
+    fn new(task: &'a str, config: &str, saved: Option<&HashMap<String, bool>>, editor: &Editor) -> Self {
+        let draft = editor.value(&Key::new(config, task, "scheduler", "enable")).and_then(Value::as_bool);
+        let saved = saved.and_then(|switches| switches.get(task)).copied().unwrap_or(false);
+        Self { task, enabled: draft.unwrap_or(saved), modified: draft.is_some() }
+    }
 }
 
 fn workspace_tabs(ui: &mut egui::Ui, selected: &mut WorkspaceTab, compact: bool) -> WorkspaceTab {
@@ -85,12 +105,18 @@ impl DesktopWindow {
     }
 }
 
+#[derive(Default)]
+pub(super) struct MouseSyncSelection {
+    targets: HashSet<String>,
+    primary: Option<String>,
+}
+
 fn desktop_window_rows<'a>(
     ui: &mut egui::Ui,
     windows: Option<&'a [DesktopWindow]>,
     target: &str,
     editable: bool,
-    mut sync: Option<(&mut HashSet<String>, bool)>,
+    mut sync: Option<&mut MouseSyncSelection>,
 ) -> Option<&'a str> {
     let Some(windows) = windows else {
         ui.small(if target.is_empty() { "刷新列表以查找已打开的游戏窗口。" } else { "已绑定桌面窗口，刷新列表可查看详情。" });
@@ -105,41 +131,50 @@ fn desktop_window_rows<'a>(
 
     let mut next_target = None;
     for window in windows {
-        let selected = window.target == target;
-        egui::Frame::none()
-            .fill(if selected { ACCENT_SURFACE } else { PANEL })
-            .stroke(egui::Stroke::new(1.0_f32, if selected { ACCENT } else { BORDER }))
-            .rounding(8.0)
-            .inner_margin(10.0)
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.add(egui::Label::new(RichText::new(&window.title).strong()).wrap());
-                ui.label(RichText::new(window.details()).size(12.0).color(MUTED))
-                    .on_hover_text(format!("HWND {:#X}", window.hwnd));
-                ui.add_space(3.0);
-                ui.horizontal_wrapped(|ui| {
-                    if selected {
-                        ui.colored_label(ACCENT, "已绑定");
-                        if ui.add_enabled(editable, egui::Button::new("校准尺寸").small()).clicked() {
+        ui.push_id(&window.target, |ui| {
+            let selected = window.target == target;
+            egui::Frame::none()
+                .fill(if selected { ACCENT_SURFACE } else { PANEL })
+                .stroke(egui::Stroke::new(1.0_f32, if selected { ACCENT } else { BORDER }))
+                .rounding(8.0)
+                .inner_margin(10.0)
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.add(egui::Label::new(RichText::new(&window.title).strong()).wrap());
+                    ui.label(RichText::new(window.details()).size(12.0).color(MUTED))
+                        .on_hover_text(format!("HWND {:#X}", window.hwnd));
+                    ui.add_space(3.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if selected {
+                            ui.colored_label(ACCENT, "已绑定");
+                            if ui.add_enabled(editable, egui::Button::new("校准尺寸").small()).clicked() {
+                                next_target = Some(window.target.as_str());
+                            }
+                        } else if let Some(owner) = &window.owner {
+                            ui.label(RichText::new(format!("{owner} 使用中")).size(12.0).color(MUTED));
+                        } else if ui.add_enabled(editable, egui::Button::new("绑定").small()).clicked() {
                             next_target = Some(window.target.as_str());
                         }
-                    } else if let Some(owner) = &window.owner {
-                        ui.label(RichText::new(format!("{owner} 使用中")).size(12.0).color(MUTED));
-                    } else if ui.add_enabled(editable, egui::Button::new("绑定").small()).clicked() {
-                        next_target = Some(window.target.as_str());
-                    }
-                    if let Some((targets, can_edit)) = sync.as_mut() {
-                        let mut marked = targets.contains(&window.target);
-                        if ui.add_enabled(*can_edit, egui::Checkbox::new(&mut marked, "同步")).changed() {
+                        if let Some(sync) = sync.as_deref_mut() {
+                            let mut marked = sync.targets.contains(&window.target);
+                            if ui.add_enabled(editable, egui::Checkbox::new(&mut marked, "同步")).changed() {
+                                if marked {
+                                    sync.targets.insert(window.target.clone());
+                                } else {
+                                    sync.targets.remove(&window.target);
+                                }
+                            }
                             if marked {
-                                targets.insert(window.target.clone());
-                            } else {
-                                targets.remove(&window.target);
+                                if sync.primary.as_deref() == Some(window.target.as_str()) {
+                                    ui.colored_label(ACCENT, "主窗口");
+                                } else if ui.add_enabled(editable, egui::Button::new("设为主窗口").small()).clicked() {
+                                    sync.primary = Some(window.target.clone());
+                                }
                             }
                         }
-                    }
+                    });
                 });
-            });
+        });
     }
     next_target
 }
@@ -147,6 +182,31 @@ fn desktop_window_rows<'a>(
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+
+    #[test]
+    fn enabled_task_entries_follow_the_selected_config_and_unsaved_changes() {
+        let mut editor = Editor::default();
+        let saved = HashMap::from([("Orochi".into(), true), ("Exploration".into(), false)]);
+        let entries = |config, switches, editor: &Editor| {
+            ["Orochi", "Exploration"].into_iter()
+                .map(|task| TaskEntry::new(task, config, switches, editor))
+                .filter(|entry| entry.enabled)
+                .map(|entry| (entry.task, entry.modified))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(entries("a", Some(&saved), &editor), [("Orochi", false)]);
+        for (task, enabled) in [("Orochi", false), ("Exploration", true)] {
+            editor.change(Key::new("a", task, "scheduler", "enable"), Draft {
+                value: Value::Bool(enabled),
+                kind: "boolean".into(),
+                title: "启用此任务".into(),
+            }, &Value::Bool(!enabled));
+        }
+        assert_eq!(entries("a", Some(&saved), &editor), [("Exploration", true)]);
+        assert!(entries("b", None, &editor).is_empty());
+        editor.discard("a");
+        assert_eq!(entries("a", Some(&saved), &editor), [("Orochi", false)]);
+    }
 
     #[test]
     fn refresh_shows_both_windows_with_the_same_title_without_opening_a_menu() {
@@ -404,20 +464,34 @@ impl Desktop {
         let mut stop_sync = false;
         #[cfg(windows)]
         {
+            let sync = &mut self.mouse_sync_selection;
             let mut enabled = self.mouse_sync.is_some();
             let targets: Vec<_> = windows.into_iter().flatten()
-                .filter(|window| self.mouse_sync_targets.contains(&window.target))
+                .filter(|window| sync.targets.contains(&window.target))
                 .map(|window| window.target.clone()).collect();
-            let can_toggle = editable && (enabled || (!any_running && targets.len() >= 2));
+            let primary_available = sync.primary.as_ref().is_none_or(|primary| targets.contains(primary));
+            let can_toggle = editable && (enabled || (!any_running && targets.len() >= 2 && primary_available));
             ui.add_space(4.0);
             if ui.add_enabled(can_toggle, egui::Checkbox::new(&mut enabled, "鼠标同步")).changed() {
                 if enabled {
                     self.error = None;
                     self.pending_action = Some("mouse_sync_begin".into());
-                    self.worker.request(json!({"command":"mouse_sync_begin","config":self.selected,"targets":targets}));
+                    self.worker.request(json!({"command":"mouse_sync_begin","config":self.selected,
+                        "targets":targets,"primary":sync.primary}));
                 } else {
                     stop_sync = true;
                 }
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.small(if sync.primary.is_some() { "仅主窗口触发" } else { "任意同步窗口触发" });
+                if sync.primary.is_some()
+                    && ui.add_enabled(editable && !enabled, egui::Button::new("恢复任意窗口触发").small()).clicked()
+                {
+                    sync.primary = None;
+                }
+            });
+            if !primary_available {
+                ui.colored_label(DANGER, "主窗口未在当前同步列表中，请重新勾选或指定主窗口。");
             }
             if self.mouse_sync.is_some() {
                 ui.small("同步调整已勾选窗口的客户区");
@@ -435,13 +509,13 @@ impl Desktop {
             } else if any_running {
                 ui.small("请先停止所有配置，再开启鼠标同步。");
             } else if windows.is_some_and(|windows| windows.len() >= 2) {
-                ui.small("勾选至少两个窗口，开启同步后可统一分辨率。同分辨率的窗口才会同步点击。");
+                ui.small("勾选至少两个窗口，可指定一个主窗口。同分辨率的窗口才会同步点击。");
             }
         }
         ui.add_space(6.0);
         let binding_editable = editable && !self.mouse_sync_active() && !self.busy();
         #[cfg(windows)]
-        let sync = Some((&mut self.mouse_sync_targets, binding_editable));
+        let sync = Some(&mut self.mouse_sync_selection);
         #[cfg(not(windows))]
         let sync = None;
         let next_target = desktop_window_rows(ui, windows, target, binding_editable, sync).map(str::to_owned);
@@ -471,43 +545,48 @@ impl Desktop {
             ui.small("关闭鼠标同步后使用脚本任务。");
             return;
         }
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.enabled_tasks_only, false, "全部");
-            ui.selectable_value(&mut self.enabled_tasks_only, true, "已启用");
-        });
         ui.separator();
-        let menu = self.menu.as_object().cloned().unwrap_or_default();
-        egui::ScrollArea::vertical().id_salt("task_choices").show(ui, |ui| {
-            let mut any = false;
-            for (category, tasks) in menu {
-                let tasks: Vec<_> = tasks.as_array().into_iter().flatten().filter_map(Value::as_str)
-                    .filter_map(|task| {
-                        let key = Key::new(&self.selected, task, "scheduler", "enable");
-                        let draft = self.editor.value(&key).and_then(Value::as_bool);
-                        let saved = self.task_switches.get(&self.selected)
-                            .and_then(|values| values.get(task)).copied().unwrap_or(false);
-                        let active = draft.unwrap_or(saved);
-                        (!self.enabled_tasks_only || active).then_some((task, active, draft.is_some()))
-                    }).collect();
-                if tasks.is_empty() { continue; }
-                any = true;
+        let saved = self.task_switches.get(&self.selected);
+        let groups: Vec<_> = self.menu.as_object().into_iter().flatten().filter_map(|(category, tasks)| {
+            let entries: Vec<_> = tasks.as_array()?.iter().filter_map(Value::as_str)
+                .map(|task| TaskEntry::new(task, &self.selected, saved, &self.editor)).collect();
+            (!entries.is_empty()).then_some((category, entries))
+        }).collect();
+        let next_task = egui::ScrollArea::vertical().id_salt("task_choices").show(ui, |ui| {
+            let mut next_task = None;
+            ui.push_id("enabled_tasks", |ui| {
+                ui.label(RichText::new("已启用").size(12.0).color(MUTED));
+                let mut enabled = groups.iter().flat_map(|(_, entries)| entries).filter(|entry| entry.enabled).peekable();
+                if enabled.peek().is_none() {
+                    ui.small(if !self.selected.is_empty() && saved.is_none() && self.online {
+                        "正在读取任务状态…"
+                    } else {
+                        "暂无已启用任务"
+                    });
+                }
+                for entry in enabled {
+                    if self.task_navigation_button(ui, entry) { next_task = Some(entry.task); }
+                }
+            });
+            ui.separator();
+            for (category, entries) in &groups {
                 ui.add_space(7.0);
-                ui.label(RichText::new(self.label(&category)).size(12.0).color(MUTED));
-                for (task, active, modified) in tasks {
-                    let mut title = self.label(task);
-                    if modified { title.push_str(" · 未保存"); }
-                    let text = RichText::new(title).color(if active { ACCENT } else { INK });
-                    let button = egui::Button::new(text).selected(self.task == task)
-                        .wrap().min_size(egui::vec2(ui.available_width(), 27.0));
-                    if ui.add_enabled(!self.busy(), button).clicked() {
-                        self.navigate(task.to_owned(), compact);
-                    }
+                ui.label(RichText::new(self.label(category)).size(12.0).color(MUTED));
+                for entry in entries {
+                    if self.task_navigation_button(ui, entry) { next_task = Some(entry.task); }
                 }
             }
-            if !any {
-                ui.small(if self.enabled_tasks_only { "暂无已启用任务" } else { "暂无任务" });
-            }
-        });
+            next_task.map(str::to_owned)
+        }).inner;
+        if let Some(task) = next_task { self.navigate(task, compact); }
+    }
+    fn task_navigation_button(&self, ui: &mut egui::Ui, entry: &TaskEntry<'_>) -> bool {
+        let mut title = self.label(entry.task);
+        if entry.modified { title.push_str(" · 未保存"); }
+        let text = RichText::new(title).color(if entry.enabled { ACCENT } else { INK });
+        let button = egui::Button::new(text).selected(self.task == entry.task)
+            .wrap().min_size(egui::vec2(ui.available_width(), 27.0));
+        ui.push_id(entry.task, |ui| ui.add_enabled(!self.busy(), button).clicked()).inner
     }
     fn settings_panel(&mut self, ui: &mut egui::Ui) {
         if self.mouse_sync_active() {
@@ -530,6 +609,7 @@ impl Desktop {
                 let mut checked = self.editor.value(&key).unwrap_or(&field["value"]).as_bool().unwrap_or(false);
                 if ui.add_enabled(self.editable(), egui::Checkbox::new(&mut checked, "启用此任务")).changed() {
                     self.editor.change(key, Draft { value:json!(checked), kind:"boolean".into(), title:"启用此任务".into() }, &field["value"]);
+                    ui.ctx().request_repaint();
                 }
             }
             ui.checkbox(&mut self.show_help, "显示说明");
@@ -695,16 +775,9 @@ impl eframe::App for Desktop {
                             ui.close_menu();
                         }
                         if self.editor.total() > 0 { ui.label("请先保存或撤销未保存的修改"); }
-                        if ui.add_enabled(!self.busy() && !self.mouse_sync_active() && self.editor.total() == 0, egui::Button::new("更新软件")).clicked() {
-                            self.confirm_update = true;
+                        if ui.add_enabled(!self.updating && !self.restart_required, egui::Button::new("更新软件")).clicked() {
+                            self.show_update = true;
                             ui.close_menu();
-                        }
-                        if ui.add_enabled(!self.busy(), egui::Button::new("更新源设置")).clicked() {
-                            match super::update::Source::load(&self.update_root) {
-                                Ok(source) => self.update_source = source,
-                                Err(error) => { self.error = Some(error); self.update_source = super::update::Source::default(); }
-                            }
-                            self.show_update_source = true; ui.close_menu();
                         }
                         if ui.add_enabled(!self.busy() && !self.mouse_sync_active(), egui::Button::new("重新连接" )).clicked() {
                             self.online = false; self.states.clear(); self.executions.clear(); self.pending_action = Some("reconnect".into());
@@ -804,46 +877,124 @@ impl eframe::App for Desktop {
             });
             self.capture_backend_draft = (open && !close).then_some(backend);
         }
-        if self.show_update_source {
-            let mut open = true;
-            let mut close = false;
-            egui::Window::new("更新源设置").open(&mut open).collapsible(false).resizable(false)
-                .default_width(480.0).show(ctx, |ui| {
-                ui.label("源码仓库地址");
-                ui.add(egui::TextEdit::singleline(&mut self.update_source.repository).desired_width(480.0));
-                ui.label("更新分支");
-                ui.add(egui::TextEdit::singleline(&mut self.update_source.branch).desired_width(480.0));
-                ui.label("预编译程序下载地址前缀");
-                ui.add(egui::TextEdit::singleline(&mut self.update_source.downloads).desired_width(480.0));
-                ui.add(egui::Label::new("下载源应提供与源码提交匹配的 Windows 程序和校验清单；可填写镜像地址。编辑后点击保存生效。").wrap());
-                ui.horizontal(|ui| {
-                    if ui.button("保存").clicked() {
-                        match self.update_source.save(&self.update_root) {
-                            Ok(()) => { self.error = None; self.message = "更新源已保存".into(); close = true; }
-                            Err(error) => self.error = Some(error),
+        if self.show_update {
+            self.update_dialog(ctx);
+        }
+    }
+}
+
+impl Desktop {
+    fn update_dialog(&mut self, ctx: &egui::Context) {
+        if let UpdateStatus::Checking(result) = &self.update_status {
+            match result.try_recv() {
+                Ok(result) => self.update_status = UpdateStatus::Checked(result),
+                Err(TryRecvError::Disconnected) => {
+                    self.update_status = UpdateStatus::Checked(Err("版本检查已中断，请重试。".into()));
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        let checking = matches!(self.update_status, UpdateStatus::Checking(_));
+        let mut open = true;
+        let mut window = egui::Window::new("更新软件").collapsible(false).resizable(false)
+            .default_width(330.0);
+        if !checking {
+            window = window.open(&mut open);
+        }
+        window.show(ctx, |ui| {
+            let previous = self.update_source.clone();
+            ui.add_enabled_ui(!checking, |ui| {
+                egui::Grid::new("update_source_options").spacing([14.0, 8.0]).show(ui, |ui| {
+                    ui.label("更新地址");
+                    egui::ComboBox::from_id_salt("update_platform").width(128.0)
+                        .selected_text(self.update_source.platform.label()).show_ui(ui, |ui| {
+                            for platform in Platform::ALL {
+                                ui.selectable_value(&mut self.update_source.platform, platform, platform.label());
+                            }
+                        });
+                    ui.end_row();
+                    ui.label("更新分支");
+                    egui::ComboBox::from_id_salt("update_branch").width(128.0)
+                        .selected_text(self.update_source.branch.name()).show_ui(ui, |ui| {
+                            for branch in Branch::ALL {
+                                ui.selectable_value(&mut self.update_source.branch, branch, branch.name());
+                            }
+                        });
+                    ui.end_row();
+                });
+            });
+            if self.update_source != previous {
+                self.update_status = UpdateStatus::Idle;
+            }
+            ui.add_space(8.0);
+            let ready = match &self.update_status {
+                UpdateStatus::Idle => false,
+                UpdateStatus::Checking(_) => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("正在检查更新…");
+                    });
+                    false
+                }
+                UpdateStatus::Checked(Ok(Some(plan))) => {
+                    ui.colored_label(SUCCESS, format!("发现新版本 {}", plan.tag()));
+                    ui.label("确认后将停止当前任务并下载更新。");
+                    true
+                }
+                UpdateStatus::Checked(Ok(None)) => {
+                    ui.label("当前已是所选分支的最新可用版本。");
+                    false
+                }
+                UpdateStatus::Checked(Err(error)) => {
+                    ui.add(egui::Label::new(RichText::new(error).color(DANGER)).wrap());
+                    false
+                }
+            };
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!checking, egui::Button::new("检查更新")).clicked() {
+                    let (sender, receiver) = mpsc::channel();
+                    let result = self.update_source.save(&self.update_root).and_then(|()| {
+                        self.worker.tx.send(Work::CheckUpdate(self.update_source.clone(), sender))
+                            .map_err(|_| "无法启动版本检查。".to_string())
+                    });
+                    self.update_status = match result {
+                        Ok(()) => UpdateStatus::Checking(receiver),
+                        Err(error) => UpdateStatus::Checked(Err(error)),
+                    };
+                }
+                if !ready && ui.add_enabled(!checking, egui::Button::new("恢复默认")).clicked() {
+                    self.update_source = Source::default();
+                    self.update_status = UpdateStatus::Idle;
+                }
+                if ready {
+                    let can_update = !self.busy() && !self.mouse_sync_active() && self.editor.total() == 0;
+                    let confirm = ui.add_enabled(can_update, primary_button("确认更新"));
+                    if confirm.on_disabled_hover_text("请先保存或撤销未保存的修改，并关闭鼠标同步。").clicked() {
+                        let status = std::mem::replace(&mut self.update_status, UpdateStatus::Idle);
+                        if let UpdateStatus::Checked(Ok(Some(plan))) = status {
+                            match self.worker.tx.send(Work::InstallUpdate(plan)) {
+                                Ok(()) => {
+                                    self.show_update = false;
+                                    self.updating = true;
+                                    self.online = false;
+                                    self.states.clear();
+                                    self.executions.clear();
+                                    self.message = "正在下载并校验肝肝鼠更新…".into();
+                                }
+                                Err(_) => self.update_status = UpdateStatus::Checked(Err("无法启动更新。".into())),
+                            }
                         }
                     }
-                    if ui.button("恢复默认").clicked() { self.update_source = super::update::Source::default(); }
-                    if ui.button("取消").clicked() { close = true; }
-                });
+                }
+                if ui.add_enabled(!checking, egui::Button::new("关闭")).clicked() {
+                    self.show_update = false;
+                }
             });
-            if !open || close { self.show_update_source = false; }
-        }
-        if self.confirm_update {
-            egui::Window::new("更新软件").collapsible(false).resizable(false).show(ctx, |ui| {
-                let source = super::update::Source::load(&self.update_root).unwrap_or_default();
-                ui.add(egui::Label::new(format!("从 {} 的 {} 分支获取更新", source.repository, source.branch)).wrap());
-                ui.label("下载已编译程序，完成后重新打开软件，无需本机编译。");
-                ui.label("更新会停止当前任务，配置和日志保留。"); ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if ui.button("停止任务并更新").clicked() {
-                        self.confirm_update = false; self.updating = true; self.online = false;
-                        self.states.clear(); self.executions.clear(); self.message = "正在下载并校验肝肝鼠更新…".into();
-                        let _ = self.worker.tx.send(Work::Sync);
-                    }
-                    if ui.button("取消").clicked() { self.confirm_update = false; }
-                });
-            });
+        });
+        if !open || !self.show_update {
+            self.show_update = false;
+            self.update_status = UpdateStatus::Idle;
+            self.update_source = Source::load(&self.update_root).unwrap_or_default();
         }
     }
 }

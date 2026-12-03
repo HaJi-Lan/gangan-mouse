@@ -34,10 +34,10 @@ struct Desktop {
     revision: String,
     online: bool,
     updating: bool,
-    confirm_update: bool,
     app_settings: app_settings::AppSettings,
     capture_backend_draft: Option<app_settings::CaptureBackend>,
-    show_update_source: bool,
+    show_update: bool,
+    update_status: ui::UpdateStatus,
     update_source: update::Source,
     update_root: std::path::PathBuf,
     restart_required: bool,
@@ -54,7 +54,6 @@ struct Desktop {
     pending_action: Option<String>,
     show_help: bool,
     workspace_tab: ui::WorkspaceTab,
-    enabled_tasks_only: bool,
     errors_only: bool,
     follow_logs: bool,
     icon: egui::TextureHandle,
@@ -70,7 +69,7 @@ struct Desktop {
     #[cfg(windows)]
     mouse_sync: Option<mouse_sync::MouseSync>,
     #[cfg(windows)]
-    mouse_sync_targets: std::collections::HashSet<String>,
+    mouse_sync_selection: ui::MouseSyncSelection,
     show_all_logs: bool,
 }
 
@@ -95,16 +94,17 @@ impl Desktop {
         let settings_error = app_settings.as_ref().err().or_else(|| source.as_ref().err()).cloned();
         Self {
             app_settings: app_settings.unwrap_or_default(), capture_backend_draft: None,
-            update_root: layout.root.clone(), update_source: source.unwrap_or_default(), show_update_source: false,
+            update_root: layout.root.clone(), update_source: source.unwrap_or_default(), show_update: false,
+            update_status: ui::UpdateStatus::Idle,
             revision: update::revision(&layout), worker: Worker::new(layout, true), online: false,
-            updating: false, confirm_update: false, message: "正在初始化任务运行环境…".into(),
+            updating: false, message: "正在初始化任务运行环境…".into(),
             restart_required: false,
             deleting: false,
             error: settings_error,
             configs: vec![], selected: String::new(), task: "Script".into(), menu: Value::Null,
             translations: Value::Null, groups: Value::Null, editor: editor::Editor::default(),
             pending_action: None, show_help: true, workspace_tab: ui::WorkspaceTab::Settings,
-            enabled_tasks_only: false, errors_only: false, follow_logs: true,
+            errors_only: false, follow_logs: true,
             icon: cc.egui_ctx.load_texture("app", egui::ColorImage::from_rgba_unmultiplied([128, 128], include_bytes!("../assets/app-icon.rgba")), egui::TextureOptions::LINEAR),
             states: HashMap::new(), logs: VecDeque::new(), show_all_logs: false,
             task_switches: HashMap::new(), executions: HashMap::new(),
@@ -115,7 +115,7 @@ impl Desktop {
             #[cfg(windows)]
             mouse_sync: None,
             #[cfg(windows)]
-            mouse_sync_targets: Default::default(),
+            mouse_sync_selection: Default::default(),
         }
     }
     fn label(&self, key: &str) -> String {
@@ -140,12 +140,13 @@ impl Desktop {
             match event["event"].as_str().unwrap_or("") {
                 "ready" => {
                     self.pending_action = None;
+                    self.task_switches.clear();
                     self.desktop_targets.clear();
                     self.desktop_windows = None;
                     #[cfg(windows)]
                     {
                         self.mouse_sync = None;
-                        self.mouse_sync_targets.clear();
+                        self.mouse_sync_selection = Default::default();
                     }
                     let completing_update = self.updating;
                     self.online = true;
@@ -234,7 +235,13 @@ impl Desktop {
                             self.groups = Value::Null;
                             if event["command"] == "delete" {
                                 self.deleting = false;
-                                if let Some(name) = data["deleted"].as_str() { self.states.remove(name); self.executions.remove(name); self.editor.discard(name); self.desktop_targets.remove(name); }
+                                if let Some(name) = data["deleted"].as_str() {
+                                    self.states.remove(name);
+                                    self.executions.remove(name);
+                                    self.editor.discard(name);
+                                    self.desktop_targets.remove(name);
+                                    self.task_switches.remove(name);
+                                }
                                 self.groups = Value::Null;
                                 self.log(String::new(), format!("已删除配置 {}", data["deleted"]));
                             }
@@ -259,7 +266,10 @@ impl Desktop {
                         #[cfg(windows)]
                         "mouse_sync_begin" => {
                             let targets = serde_json::from_value::<Vec<String>>(data["targets"].clone());
-                            match targets.map_err(|err| err.to_string()).and_then(mouse_sync::MouseSync::start) {
+                            let primary = data["primary"].as_str();
+                            match targets.map_err(|err| err.to_string())
+                                .and_then(|targets| mouse_sync::MouseSync::start(targets, primary))
+                            {
                                 Ok(sync) => {
                                     self.mouse_sync = Some(sync);
                                     self.message = "鼠标同步已开启".into();

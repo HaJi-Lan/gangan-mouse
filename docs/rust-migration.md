@@ -11,7 +11,7 @@
 | [`src/task_worker.rs`](../src/task_worker.rs)、[`bridge/native_tasks.py`](../bridge/native_tasks.py) | Rust 执行任务主循环和分支，Python 适配器调用页面、战斗和设备组件 |
 | [`src/native.rs`](../src/native.rs)、[`bridge/native_backend.py`](../bridge/native_backend.py) | Rust 对任务队列排序，并处理 Windows 截图相关操作、模板评分及本地 OCR 推理 |
 | [`bridge/native_config.py`](../bridge/native_config.py) | Python 校验配置并负责文件锁，Rust 读取和原子替换 JSON 配置 |
-| [`src/update.rs`](../src/update.rs)、[`scripts/install_prebuilt.py`](../scripts/install_prebuilt.py) | 下载并校验与源代码提交匹配的 Windows 程序，再应用更新 |
+| [`src/update.rs`](../src/update.rs)、[`scripts/release_update.py`](../scripts/release_update.py) | 校验正式版本 ZIP 并同步同一标签的代码和 Windows 程序 |
 
 Rust 任务入口覆盖御魂副本、肝帝专属、阴阳寮、当期爬塔、超鬼王、对弈竞猜和重启。Python 仍负责页面导航、通用战斗和邀请、登录、异常恢复、设备发现，以及百鬼夜行单局、契灵捕捉、月之海各岛等子流程。远程 OCR 和 SIFT 仍由 Python 处理。
 
@@ -47,6 +47,8 @@ $env:GANGAN_NATIVE_EXE = $env:GANGAN_TEST_NATIVE
 
 桌面测试从根目录的 `tests` 自动发现用例，使用保存的截图、隔离配置和模拟设备进行验证。
 
-## Windows 更新附件
+## 发布 Windows 基础包
 
-推送到 `main` 后，工作流根据 [`desktop-build-inputs.txt`](../scripts/desktop-build-inputs.txt) 查找最近一次影响 Windows 构建的提交。若该提交的 EXE 和 SHA-256 清单已发布并匹配，工作流跳过构建和上传。新附件校验通过后，`desktop-builds` 保留当前和上一组完整附件。新增嵌入式资源或构建输入时，请更新这份清单。
+在 GitHub Actions 从 `main` 运行 **Publish Windows release**，填写新版本标签（如 `V1.2`）。工作流从上一正式版本取得运行环境，编译当前提交，通过验证后发布只包含 Windows x64 基础包 ZIP 的正式 Release。程序内更新会校验 ZIP 的 SHA-256，确认包内提交与 Release 标签一致，再快进合并代码并替换 EXE。
+
+Python 依赖有变化时，使用适配后本地运行环境，通过 [`scripts/package_release.py`](../scripts/package_release.py) 的 `stage` 和 `zip` 命令打包，再用当前提交标签发布基础包。旧版客户端首次切换到基础包更新时，需要从正式 Release 解压一次。

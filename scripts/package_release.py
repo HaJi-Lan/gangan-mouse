@@ -39,23 +39,31 @@ def copy_tree(source, destination, excluded=()):
     shutil.copytree(source, destination, ignore=ignore)
 
 
-def stage(destination):
+def stage(destination, runtime_base=None):
     if git('status', '--porcelain'):
         raise RuntimeError('Commit source changes before packaging')
     if destination.exists():
         raise RuntimeError('Stage already exists; choose a new directory')
     destination.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(['git', 'clone', '--no-local', '--branch', 'main', str(ROOT), str(destination)], check=True)
+    commit = git('rev-parse', 'HEAD')
+    subprocess.run(['git', 'clone', '--no-local', '--no-checkout', str(ROOT), str(destination)], check=True)
+    git('checkout', '-B', 'main', commit, cwd=destination)
     git('remote', 'set-url', 'origin', SOURCE, cwd=destination)
     git('config', 'credential.helper', '', cwd=destination)
     git('config', 'core.autocrlf', 'true', cwd=destination)
     # A fresh clone has no credentials, developer identity, old OAS history, or local agent files.
     shutil.copy2(ROOT / 'GanganMouse.exe', destination / 'GanganMouse.exe')
-    copy_tree(ROOT / 'runtime/upstream/toolkit', destination / 'toolkit', TOOLKIT_EXCLUDES)
-    git_runtime = Path(shutil.which('git')).resolve().parents[1]
-    if not (git_runtime / 'LICENSE.txt').is_file():
-        raise RuntimeError('A complete Git for Windows runtime with LICENSE.txt is required')
-    copy_tree(git_runtime, destination / 'toolkit/Git')
+    if runtime_base is not None:
+        for name in ('requirements.txt', 'requirements-in.txt'):
+            if (runtime_base / name).read_text('utf-8') != (destination / name).read_text('utf-8'):
+                raise RuntimeError(f'{name} changed. Package with a toolkit prepared for this commit.')
+        copy_tree(runtime_base / 'toolkit', destination / 'toolkit')
+    else:
+        copy_tree(ROOT / 'runtime/upstream/toolkit', destination / 'toolkit', TOOLKIT_EXCLUDES)
+        git_runtime = Path(shutil.which('git')).resolve().parents[1]
+        if not (git_runtime / 'LICENSE.txt').is_file():
+            raise RuntimeError('A complete Git for Windows runtime with LICENSE.txt is required')
+        copy_tree(git_runtime, destination / 'toolkit/Git')
     # Clients download prebuilt programs; compiler and crate caches remain in CI
     # and developer checkouts. Python and Git retain their component licenses.
     (destination / 'runtime').mkdir()
@@ -95,7 +103,7 @@ def archive(source, output):
         names = set(bundle.namelist())
         for required in ('GanganMouse.exe', 'README.md', 'LICENSE', '.git/HEAD',
                          'WebView2Loader.dll', 'licenses/WebView2Loader.txt',
-                         'toolkit/python.exe', 'toolkit/Git/cmd/git.exe', 'scripts/install_prebuilt.py'):
+                         'toolkit/python.exe', 'toolkit/Git/cmd/git.exe', 'scripts/release_update.py'):
             assert 'GanganMouse/' + required in names, required
         assert not any(name.startswith('GanganMouse/.build-tools/') for name in names)
     hasher = hashlib.sha256()
@@ -112,9 +120,10 @@ if __name__ == '__main__':
     parser.add_argument('operation', choices=('stage', 'zip'))
     parser.add_argument('--stage', type=Path, required=True)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--runtime-base', type=Path, help='Extracted base package for the same Python dependencies')
     args = parser.parse_args()
     if args.operation == 'stage':
-        stage(args.stage.resolve())
+        stage(args.stage.resolve(), args.runtime_base.resolve() if args.runtime_base else None)
     else:
         if not args.output:
             parser.error('--output is required for zip')

@@ -109,7 +109,13 @@ impl Drop for Bridge {
     }
 }
 
-pub enum Work { Request(Value), Sync, Restart, Quit }
+pub enum Work {
+    Request(Value),
+    CheckUpdate(crate::update::Source, Sender<Result<Option<crate::update::UpdatePlan>, String>>),
+    InstallUpdate(crate::update::UpdatePlan),
+    Restart,
+    Quit,
+}
 pub struct Worker {
     pub tx: Sender<Work>,
     pub events: Receiver<Value>,
@@ -158,9 +164,15 @@ impl Worker {
                             let _ = events_tx.send(event);
                         }
                     }
-                    Work::Sync => {
+                    Work::CheckUpdate(source, result) => {
+                        let layout = layout.clone();
+                        thread::spawn(move || {
+                            let _ = result.send(crate::update::check(&layout, &source));
+                        });
+                    }
+                    Work::InstallUpdate(plan) => {
                         bridge.take();
-                        let result = crate::update::sync(&layout);
+                        let result = crate::update::install(&layout, plan);
                         let _ = events_tx.send(match result {
                             Ok(data) => json!({"event":"updated","data":data}),
                             Err(error) => json!({"event":"error","error":error}),

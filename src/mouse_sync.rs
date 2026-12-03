@@ -27,11 +27,15 @@ pub(super) struct MouseSync {
 }
 
 impl MouseSync {
-    pub(super) fn start(targets: Vec<String>) -> Result<Self, String> {
+    pub(super) fn start(targets: Vec<String>, primary: Option<&str>) -> Result<Self, String> {
+        let primary_index = primary.map(|primary| {
+            targets.iter().position(|target| target == primary)
+                .ok_or_else(|| "主窗口必须是已勾选的同步窗口".to_string())
+        }).transpose()?;
         let (ready, result) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .name("mouse-sync".into())
-            .spawn(move || run(&targets, ready))
+            .spawn(move || run(&targets, primary_index, ready))
             .map_err(|err| format!("无法启动鼠标同步：{err}"))?;
         match result.recv() {
             Ok(Ok(thread_id)) => Ok(Self { thread_id, worker: Some(worker) }),
@@ -136,6 +140,7 @@ impl Drop for Window {
 
 struct Listener {
     windows: Vec<Window>,
+    primary: Option<HWND>,
     pressed: Option<(HWND, POINT)>,
     drag_threshold: (u32, u32),
     timer: usize,
@@ -143,11 +148,11 @@ struct Listener {
 }
 
 impl Listener {
-    fn new(windows: Vec<Window>) -> Self {
+    fn new(windows: Vec<Window>, primary: Option<HWND>) -> Self {
         let drag_threshold = unsafe {
             (GetSystemMetrics(SM_CXDRAG).max(1) as u32, GetSystemMetrics(SM_CYDRAG).max(1) as u32)
         };
-        Self { windows, pressed: None, drag_threshold, timer: 0, pending_release: Vec::new() }
+        Self { windows, primary, pressed: None, drag_threshold, timer: 0, pending_release: Vec::new() }
     }
 
     fn handle(&mut self, message: u32, point: POINT) {
@@ -194,6 +199,9 @@ impl Listener {
     }
 
     fn send_click(&mut self, source: HWND, size: (i32, i32), point: POINT) {
+        if self.primary.is_some_and(|primary| primary != source) {
+            return;
+        }
         self.release();
         for (index, window) in self.windows.iter().enumerate() {
             if window.hwnd == source || window.client_size() != Some(size) {
@@ -252,7 +260,7 @@ unsafe extern "system" fn mouse_hook(code: i32, message: WPARAM, data: LPARAM) -
     CallNextHookEx(null_mut(), code, message, data)
 }
 
-fn run(targets: &[String], ready: mpsc::SyncSender<Result<u32, String>>) {
+fn run(targets: &[String], primary_index: Option<usize>, ready: mpsc::SyncSender<Result<u32, String>>) {
     unsafe {
         if SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_null() {
             let _ = ready.send(Err("无法读取窗口的物理像素坐标".into()));
@@ -262,11 +270,21 @@ fn run(targets: &[String], ready: mpsc::SyncSender<Result<u32, String>>) {
             let _ = ready.send(Err("同步窗口已失效，请刷新窗口列表并重新勾选".into()));
             return;
         };
+        let primary = if let Some(index) = primary_index {
+            let window = &windows[index];
+            if window.client_size().is_none() {
+                let _ = ready.send(Err("请恢复显示主窗口后再开启同步".into()));
+                return;
+            }
+            Some(window.hwnd)
+        } else {
+            None
+        };
         if windows.iter().filter_map(Window::client_size).count() < 2 {
             let _ = ready.send(Err("请选择至少两个已恢复显示的窗口".into()));
             return;
         }
-        LISTENER.with(|listener| *listener.borrow_mut() = Some(Listener::new(windows)));
+        LISTENER.with(|listener| *listener.borrow_mut() = Some(Listener::new(windows, primary)));
         let mut message: MSG = zeroed();
         // Create the thread message queue before exposing its ID to the UI.
         PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE);
@@ -343,7 +361,7 @@ mod tests {
         let [source, second, third, different] = [240, 240, 240, 260].map(TestWindow::new);
         let targets = [&source, &second, &third, &different].map(TestWindow::target);
         let windows = targets.iter().map(|target| Window::open(target).unwrap()).collect();
-        let mut listener = Listener::new(windows);
+        let mut listener = Listener::new(windows, None);
         let click = POINT { x: 46, y: 23 };
         listener.send_click(source.0, (240, 120), click);
         listener.release();
@@ -357,12 +375,38 @@ mod tests {
             assert_eq!(excluded.take_message(WM_LBUTTONDOWN), None);
             assert_eq!(excluded.take_message(WM_LBUTTONUP), None);
         }
-        let sync = MouseSync::start(targets.to_vec()).unwrap();
+        let sync = MouseSync::start(targets.to_vec(), None).unwrap();
         assert!(sync.is_running());
         drop(sync);
-        let mixed = MouseSync::start(vec![source.target(), different.target()]).unwrap();
+        let mixed = MouseSync::start(vec![source.target(), different.target()], Some(&different.target())).unwrap();
         assert!(mixed.is_running());
         drop(mixed);
+        unsafe { SetThreadDpiAwarenessContext(dpi) };
+    }
+
+    #[test]
+    fn only_the_primary_window_sends_clicks_in_primary_mode() {
+        let dpi = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        assert!(!dpi.is_null());
+        let [primary, second, third] = [240; 3].map(TestWindow::new);
+        let targets = [&primary, &second, &third].map(TestWindow::target);
+        let windows = targets.iter().map(|target| Window::open(target).unwrap()).collect();
+        let mut listener = Listener::new(windows, Some(primary.0));
+        let click = POINT { x: 46, y: 23 };
+        for follower in [&second, &third] {
+            listener.send_click(follower.0, (240, 120), click);
+        }
+        for window in [&primary, &second, &third] {
+            assert_eq!(window.take_message(WM_LBUTTONDOWN), None);
+        }
+        listener.send_click(primary.0, (240, 120), click);
+        listener.release();
+        let position = (23 << 16) | 46;
+        assert_eq!(primary.take_message(WM_LBUTTONDOWN), None);
+        for follower in [&second, &third] {
+            assert_eq!(follower.take_message(WM_LBUTTONDOWN), Some(position));
+            assert_eq!(follower.take_message(WM_LBUTTONUP), Some(position));
+        }
         unsafe { SetThreadDpiAwarenessContext(dpi) };
     }
 }

@@ -1,0 +1,98 @@
+name: Publish Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: New version tag such as V1.2
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-base-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-gnu
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download and verify the runtime base
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^V[0-9]+(\.[0-9]+){1,2}$') { throw 'Use a version tag such as V1.2.' }
+          git show-ref --verify --quiet "refs/tags/$env:RELEASE_TAG"
+          if ($LASTEXITCODE -eq 0) { throw 'The version tag already exists.' }
+          $release = gh api "repos/$env:GH_REPO/releases/latest" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the previous stable release.' }
+          $assets = @($release.assets | Where-Object { $_.name -cmatch '^GanganMouse-.+-Windows-x64\.zip$' })
+          if ($assets.Count -ne 1 -or $assets[0].digest -cnotmatch '^sha256:[0-9a-f]{64}$') { throw 'Previous release lacks a verifiable runtime base.' }
+          $asset = $assets[0]
+          $base = Join-Path $env:RUNNER_TEMP 'windows-runtime'
+          New-Item -ItemType Directory -Path $base | Out-Null
+          gh release download $release.tag_name --pattern $asset.name --dir $base
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot download the runtime base.' }
+          $zip = Join-Path $base $asset.name
+          $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ("sha256:$digest" -cne $asset.digest) { throw 'Runtime base checksum mismatch.' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $base
+          "RUNTIME_BASE=$(Join-Path $base 'GanganMouse')" >> $env:GITHUB_ENV
+      - name: Build and test Windows program
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain installation failed.' }
+          $sysroot = rustc --print sysroot
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot locate compiler.' }
+          $env:PATH = "$sysroot/lib/rustlib/x86_64-pc-windows-gnu/bin;$env:PATH"
+          $env:RUSTFLAGS = '-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -LocalBuild
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop compilation failed.' }
+          cargo test --release --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop regression tests failed.' }
+          python scripts/collect_rust_notices.py --check
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency license notices are outdated.' }
+          & (Join-Path $env:RUNTIME_BASE 'toolkit/python.exe') -m unittest discover -s tests -p test_release_update.py
+          if ($LASTEXITCODE -ne 0) { throw 'Release download regression tests failed.' }
+      - name: Build and verify the Windows base ZIP
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'windows-stage'
+          $zip = Join-Path $env:RUNNER_TEMP "GanganMouse-$env:RELEASE_TAG-Windows-x64.zip"
+          python scripts/package_release.py stage --stage $stage --runtime-base $env:RUNTIME_BASE
+          if ($LASTEXITCODE -ne 0) { throw 'Release staging failed.' }
+          python scripts/package_release.py zip --stage $stage --output $zip
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP verification failed.' }
+          $env:OAS_DESKTOP_ROOT = $stage
+          $check = Start-Process -FilePath (Join-Path $stage 'GanganMouse.exe') -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
+          if ($check.ExitCode -ne 0) { throw 'Packaged program runtime check failed.' }
+          "BASE_ZIP=$zip" >> $env:GITHUB_ENV
+      - name: Publish the stable release
+        shell: pwsh
+        run: |
+          gh release create $env:RELEASE_TAG $env:BASE_ZIP "$env:BASE_ZIP.sha256" --target $env:GITHUB_SHA --title "肝肝鼠 $env:RELEASE_TAG" --generate-notes --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot publish the Windows base release.' }
+
+  sync-gitee:
+    needs: publish
+    uses: ./.github/workflows/sync-gitee-release.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ inputs.tag }}
+    secrets:
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
