@@ -16,6 +16,7 @@ mod native;
 #[cfg(windows)]
 mod mouse_sync;
 mod update;
+mod update_paths;
 
 use eframe::egui;
 use layout::Layout;
@@ -38,7 +39,6 @@ struct Desktop {
     capture_backend_draft: Option<app_settings::CaptureBackend>,
     show_update: bool,
     update_status: ui::UpdateStatus,
-    update_source: update::Source,
     update_root: std::path::PathBuf,
     restart_required: bool,
     deleting: bool,
@@ -67,10 +67,14 @@ struct Desktop {
     annotator: annotator::Annotator,
     desktop_targets: HashMap<String, String>,
     desktop_windows: Option<(String, Vec<ui::DesktopWindow>)>,
+    window_page_config: String,
+    window_preview_target: Option<String>,
+    arrangement: ui::window_arrangement::Arrangement,
+    arrangement_requested: bool,
     #[cfg(windows)]
     mouse_sync: Option<mouse_sync::MouseSync>,
     #[cfg(windows)]
-    mouse_sync_selection: ui::MouseSyncSelection,
+    mouse_sync_selection: ui::window_arrangement::MouseSyncSelection,
     show_all_logs: bool,
 }
 
@@ -90,12 +94,11 @@ impl Desktop {
         style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
         style.spacing.button_padding = egui::vec2(8.0, 4.0);
         cc.egui_ctx.set_style_of(egui::Theme::Light, style);
-        let source = update::Source::load(&layout.root);
         let app_settings = app_settings::AppSettings::load(&layout.root);
-        let settings_error = app_settings.as_ref().err().or_else(|| source.as_ref().err()).cloned();
+        let settings_error = app_settings.as_ref().err().cloned();
         Self {
             app_settings: app_settings.unwrap_or_default(), capture_backend_draft: None,
-            update_root: layout.root.clone(), update_source: source.unwrap_or_default(), show_update: false,
+            update_root: layout.root.clone(), show_update: false,
             update_status: ui::UpdateStatus::Idle,
             revision: update::revision(&layout), worker: Worker::new(layout, true), online: false,
             updating: false, message: "正在初始化任务运行环境…".into(),
@@ -114,6 +117,8 @@ impl Desktop {
             #[cfg(windows)]
             annotator: Default::default(),
             desktop_targets: HashMap::new(), desktop_windows: None,
+            window_page_config: String::new(), window_preview_target: None,
+            arrangement: Default::default(), arrangement_requested: false,
             #[cfg(windows)]
             mouse_sync: None,
             #[cfg(windows)]
@@ -136,15 +141,28 @@ impl Desktop {
         self.logs.push_back(LogLine { config, text, warning });
         while self.logs.len() > 1500 { self.logs.pop_front(); }
     }
-    fn receive(&mut self) {
+    fn receive(&mut self, ctx: &egui::Context) {
         for _ in 0..500 {
             let Ok(event) = self.worker.events.try_recv() else { break; };
             match event["event"].as_str().unwrap_or("") {
                 "ready" => {
+                    let mut installed_release = false;
+                    if let (Some(signal), Some(transaction)) = (
+                        std::env::var_os(update_paths::STARTED_ENV), update_paths::transaction(&self.update_root),
+                    ) {
+                        let expected = transaction.join("started");
+                        if std::path::Path::new(&signal) == expected && !expected.exists() {
+                            installed_release = std::fs::write(expected, b"").is_ok();
+                        }
+                    }
                     self.pending_action = None;
                     self.task_switches.clear();
                     self.desktop_targets.clear();
                     self.desktop_windows = None;
+                    self.window_page_config.clear();
+                    self.window_preview_target = None;
+                    self.arrangement = Default::default();
+                    self.arrangement_requested = false;
                     #[cfg(windows)]
                     {
                         self.mouse_sync = None;
@@ -155,6 +173,11 @@ impl Desktop {
                     self.updating = false;
                     if self.restart_required { self.message = "肝肝鼠更新完成，请关闭并重新打开软件。".into(); }
                     else if !completing_update { self.message = "运行环境已连接".into(); }
+                    if installed_release {
+                        self.message = "肝肝鼠更新完成。".into();
+                        self.update_status = ui::UpdateStatus::Complete(self.message.clone());
+                        self.show_update = true;
+                    }
                     self.worker.request(json!({"command":"hello"}));
                 }
                 "log" => self.log(event["config"].as_str().unwrap_or("").into(), event["text"].as_str().unwrap_or("").into()),
@@ -178,12 +201,31 @@ impl Desktop {
                     self.online = false; self.updating = false; self.deleting = false; self.pending_action = None; self.editor.cancel(); self.states.clear(); self.executions.clear(); self.error = Some(event["error"].as_str().unwrap_or("运行环境退出").into());
                 }
                 "error" => { self.pending_action = None; self.editor.cancel(); self.updating = false; self.error = Some(event["error"].as_str().unwrap_or("操作失败").into()); }
+                "update_progress" if self.updating => {
+                    if let Some(message) = event["message"].as_str() {
+                        self.update_status = ui::UpdateStatus::Installing {
+                            message: message.into(),
+                            percent: event["percent"].as_u64().and_then(|value| u8::try_from(value).ok()),
+                        };
+                    }
+                }
+                "update_failed" => {
+                    let error = event["error"].as_str().unwrap_or("更新失败。");
+                    self.message = "更新失败".into();
+                    self.update_status = ui::UpdateStatus::Checked(Err(error.into()));
+                }
                 "updated" => {
                     self.states.clear(); self.executions.clear();
                     self.restart_required |= event["data"]["restart_required"] == true;
                     self.message = if self.restart_required { "肝肝鼠更新完成，请关闭并重新打开软件。" } else { "肝肝鼠已是最新版本。" }.into();
+                    self.update_status = ui::UpdateStatus::Complete(self.message.clone());
                     self.revision = event["data"]["after"].as_str().unwrap_or("").chars().take(8).collect();
                     self.log(String::new(), format!("更新完成：{}", event["data"]));
+                }
+                "update_handoff" => {
+                    self.message = "基础包校验通过，正在重启并安装更新…".into();
+                    self.updating = false;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 "preview_target" => self.preview.receive(&event),
                 "response" => {
@@ -221,12 +263,14 @@ impl Desktop {
                         }
                         continue;
                     }
-                    if self.pending_action.as_deref() == event["command"].as_str() { self.pending_action = None; }
+                    let completes_action = self.pending_action.as_deref() == event["command"].as_str();
+                    if completes_action { self.pending_action = None; }
                     if event["ok"] != true {
                         if event["command"] == "delete" { self.deleting = false; }
                         if event["command"] == "select_desktop_window" {
                             self.preview.reset_target();
                             self.schema();
+                            self.worker.request(json!({"command":"desktop_windows","config":self.selected}));
                         }
                         self.error = Some(event["error"].as_str().unwrap_or("操作失败").into());
                         continue;
@@ -245,6 +289,8 @@ impl Desktop {
                                 self.config_name_dialog = None;
                                 self.preview.reset_target();
                                 self.desktop_windows = None;
+                                self.window_page_config.clear();
+                                self.window_preview_target = None;
                                 self.message = message.into();
                             }
                             if let Some(name) = data["renamed"].as_str() {
@@ -282,13 +328,58 @@ impl Desktop {
                             if let Ok(windows) = serde_json::from_value(data["windows"].clone()) {
                                 self.desktop_windows = data["config"].as_str().map(|config| (config.into(), windows));
                             }
+                            if completes_action {
+                                self.message = "窗口列表已刷新".into();
+                            }
+                        }
+                        "window_arrangement" => {
+                            if let Err(error) = self.arrangement.update(data.clone()) {
+                                self.error = Some(format!("无法读取窗口与屏幕：{error}"));
+                            } else if completes_action {
+                                self.message = "窗口与屏幕已刷新".into();
+                            }
+                        }
+                        "arrange_windows" | "close_windows" => {
+                            let summary = if event["command"] == "close_windows" {
+                                let closed = data["closed"].as_array().map_or(0, Vec::len);
+                                #[cfg(windows)]
+                                if data["all_windows"] == true {
+                                    self.mouse_sync = None;
+                                    self.mouse_sync_selection = Default::default();
+                                }
+                                self.preview.reset_target();
+                                format!("已关闭 {closed} 个窗口")
+                            } else {
+                                let moved = data["moved"].as_u64().unwrap_or(0);
+                                format!("已排列 {moved} 个窗口")
+                            };
+                            let errors: Vec<_> = data["errors"].as_array().into_iter().flatten()
+                                .filter_map(Value::as_str).collect();
+                            if !errors.is_empty() {
+                                self.error = Some(format!("{summary}，{}", errors.join("；")));
+                            }
+                            self.message = summary;
+                            if let Err(error) = self.arrangement.update(data.clone()) {
+                                self.error.get_or_insert_with(|| format!("无法刷新窗口列表：{error}"));
+                            }
+                            if self.desktop_targets.contains_key(&self.selected) {
+                                self.worker.request(json!({"command":"desktop_windows","config":self.selected}));
+                            }
                         }
                         #[cfg(windows)]
                         "mouse_sync_begin" => {
                             let targets = serde_json::from_value::<Vec<String>>(data["targets"].clone());
                             let primary = data["primary"].as_str();
+                            let select_all = data["all_windows"] == true;
                             match targets.map_err(|err| err.to_string())
-                                .and_then(|targets| mouse_sync::MouseSync::start(targets, primary))
+                                .and_then(|targets| {
+                                    let sync = mouse_sync::MouseSync::start(targets.clone(), primary)?;
+                                    if select_all {
+                                        self.mouse_sync_selection.select_all(targets, primary);
+                                        self.worker.request(json!({"command":"window_arrangement"}));
+                                    }
+                                    Ok(sync)
+                                })
                             {
                                 Ok(sync) => {
                                     self.mouse_sync = Some(sync);
@@ -301,32 +392,28 @@ impl Desktop {
                             }
                         }
                         #[cfg(windows)]
-                        "mouse_sync_resize" | "mouse_sync_end" => {
-                            self.worker.request(json!({"command":"desktop_windows","config":self.selected}));
-                            self.preview.reset_target();
-                            let errors: Vec<_> = data["errors"].as_array().into_iter().flatten()
-                                .filter_map(Value::as_str).collect();
-                            if !errors.is_empty() {
-                                self.error = Some(errors.join("；"));
+                        "mouse_sync_end" => {
+                            if self.desktop_targets.contains_key(&self.selected) {
+                                self.worker.request(json!({"command":"desktop_windows","config":self.selected}));
                             }
-                            self.message = if event["command"] == "mouse_sync_end" {
-                                "鼠标同步已关闭".into()
-                            } else if !errors.is_empty() {
-                                "部分同步窗口尺寸调整失败".into()
-                            } else {
-                                format!("同步窗口尺寸调整完成 · {}p", data["resolution"])
-                            };
+                            self.worker.request(json!({"command":"window_arrangement"}));
+                            self.preview.reset_target();
+                            self.message = "鼠标同步已关闭".into();
                         }
                         "select_desktop_window" => {
                             if let (Some(config), Some(target)) = (data["config"].as_str(), data["window_target"].as_str()) {
                                 self.desktop_targets.insert(config.into(), target.into());
                             }
                             self.preview.reset_target();
+                            self.window_preview_target = None;
+                            self.worker.request(json!({"command":"desktop_windows","config":self.selected}));
                             if data["size_ready"] == false {
                                 self.error = Some("窗口客户区未能调整到 1280 × 720".into());
                             }
                             self.message = if data["restarted"] == true {
                                 "已切换目标，配置已重新开始调度"
+                            } else if data["window_target"] == "" {
+                                "已解除窗口绑定"
                             } else if data["size_ready"] == true {
                                 "已选择桌面窗口，客户区为 1280 × 720"
                             } else { "已保存桌面窗口选择" }.into();
@@ -380,6 +467,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let layout = Layout::discover().map_err(std::io::Error::other)?;
+    if let Some(transaction) = update_paths::transaction(&layout.root) {
+        let start_signal = std::env::var_os(update_paths::STARTED_ENV);
+        let updater_launch = start_signal.as_deref() == Some(transaction.join("started").as_os_str());
+        if transaction.join("previous").is_dir() && !transaction.join("finished").is_file() && !updater_launch {
+            return Err("更新助手正在安装或恢复软件，请等待其完成。".into());
+        }
+    }
     #[cfg(windows)]
     let _instance = instance::Instance::acquire(&layout.root).map_err(std::io::Error::other)?;
     if std::env::args().any(|arg| arg == "--check") {

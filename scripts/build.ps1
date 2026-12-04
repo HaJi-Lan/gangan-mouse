@@ -59,6 +59,7 @@ try {
     $taskTarget = if ($env:CARGO_TARGET_DIR) { Convert-BuildPath $env:CARGO_TARGET_DIR } else { Join-Path $projectRoot 'target' }
     $taskBuildDir = Join-Path $taskTarget $mode
     $taskBuiltExe = Join-Path $taskBuildDir 'GanganMouse.exe'
+    Copy-Item -LiteralPath (Join-Path $taskBuildDir 'GanganMouseUpdater.exe') -Destination $projectRoot -Force
     $taskBundledLoader = Join-Path $projectRoot 'WebView2Loader.dll'
     $taskBuiltLoader = Join-Path $taskBuildDir 'WebView2Loader.dll'
     if (-not (Test-Path -LiteralPath $taskBuiltLoader) -or

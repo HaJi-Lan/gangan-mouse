@@ -219,25 +219,25 @@ fn git_updates_untagged_commits_and_preserves_unrelated_local_edits() {
 }
 
 #[test]
-fn source_settings_round_trip_and_migrate_legacy_urls() {
+fn checks_github_main_ignoring_previous_update_source_settings() {
     let f = Fixture::new();
-    assert_eq!(Source::load(&f.layout.root).unwrap(), Source::default());
-    let source = Source { platform: Platform::Gitee, branch: Branch::Dev };
-    let path = f.layout.root.join("runtime/update-source.json");
-    fs::write(&path, r#"{"repository":" https://gitee.com/hajilan/gangan-mouse/ ","branch":"dev"}"#).unwrap();
-    assert_eq!(Source::load(&f.layout.root).unwrap(), source);
-    source.save(&f.layout.root).unwrap();
-    assert_eq!(Source::load(&f.layout.root).unwrap(), source);
-    assert_eq!(serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap(),
-        json!({"platform":"gitee","branch":"dev"}));
-}
-
-#[test]
-fn malformed_source_settings_stop_updates_instead_of_falling_back() {
-    let f = Fixture::new();
-    fs::create_dir_all(f.layout.root.join("runtime")).unwrap();
-    fs::write(f.layout.root.join("runtime/update-source.json"), "broken json").unwrap();
-    assert!(Source::load(&f.layout.root).is_err());
+    fs::write(f.layout.root.join("runtime/update-source.json"), r#"{"platform":"gitee","branch":"dev"}"#).unwrap();
+    Fixture::run(&f.layout.root, &["remote", "set-url", "origin", GITEE_REPOSITORY]);
+    Fixture::run(&f.layout.root, &["config", "--local", &format!("url.{}.insteadOf", f.source), GITHUB_REPOSITORY]);
+    f.advance(&[("script.py", b"from main\n")]);
+    let main = Fixture::run(&f.seed, &["rev-parse", "HEAD"]);
+    Fixture::run(&f.seed, &["checkout", "-b", "dev"]);
+    f.advance(&[("script.py", b"from dev\n")]);
+    let plan = check(&f.layout).unwrap().unwrap();
+    assert_eq!(plan.repository, GITHUB_REPOSITORY);
+    assert_eq!(plan.branch.name(), "main");
+    assert_eq!(plan.after, main);
+    assert_eq!(fs::read(f.layout.upstream.join("script.py")).unwrap(), b"original\n");
+    let mut progress = Vec::new();
+    install_with_progress(&f.layout, plan, &mut |message, percent| progress.push((message.to_owned(), percent))).unwrap();
+    assert!(progress.iter().any(|(message, _)| message.contains("Git 提交")));
+    assert!(progress.iter().any(|(_, percent)| *percent == Some(100)));
+    assert_eq!(fs::read(f.layout.upstream.join("script.py")).unwrap(), b"from main\n");
 }
 
 #[test]

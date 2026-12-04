@@ -58,8 +58,7 @@ class Runtime:
         self.emit = emit
         self.processes = {}
         self.window_claims = {}
-        self.mouse_sync_targets = ()
-        self.mouse_sync_restore = False
+        self.mouse_sync_active = False
         self.preview_task = None
         self.annotator = None
         if serve_annotator:
@@ -114,6 +113,7 @@ class Runtime:
         path = Path(self.root) / 'config' / f'{name}.json'
         data['config_name'] = name
         data['running_task'] = ''
+        data.setdefault('script', {}).setdefault('desktop', {})['window_target'] = ''
         try:
             with atomic_write(str(path), overwrite=False, encoding='utf-8') as file:
                 json.dump(data, file, ensure_ascii=False, indent=2)
@@ -124,7 +124,7 @@ class Runtime:
     def dispatch(self, request):
         command = request.get('command')
         name = request.get('config', '')
-        if self.mouse_sync_targets and command in ('start', 'set', 'select_desktop_window', 'create', 'copy', 'rename', 'delete'):
+        if self.mouse_sync_active and command in ('start', 'set', 'select_desktop_window', 'create', 'copy', 'rename', 'delete'):
             raise ValueError('请先关闭鼠标同步，再使用脚本任务或修改配置')
         capture_backend = request.get('capture_backend')
         if (command in ('start', 'select_desktop_window') and capture_backend is not None
@@ -133,34 +133,54 @@ class Runtime:
         if command == 'mouse_sync_begin':
             if self.processes:
                 raise ValueError('请先停止所有正在运行的配置')
-            config = self.config(name)
-            available = {window['target'] for window in self.desktop_windows(config)}
+            if self.mouse_sync_active:
+                raise ValueError('鼠标同步已开启')
+            windows = self.arrangement_windows()
             targets = request.get('targets')
+            primary = request.get('primary')
+            select_all = request.get('all_windows') is True
+            if select_all:
+                from win32gui import IsIconic, IsWindowEnabled
+
+                targets = [window['target'] for window in windows
+                           if window['width'] > 0 and window['height'] > 0
+                           and not IsIconic(window['hwnd']) and IsWindowEnabled(window['hwnd'])]
+                if len(targets) < 2:
+                    raise ValueError('至少需要两个已恢复显示的游戏窗口')
+                if primary is not None and primary not in targets:
+                    raise ValueError('主窗口当前无法参与同步，请恢复主窗口或改为任意窗口触发')
+            available = {window['target'] for window in windows}
             if (not isinstance(targets, list) or len(targets) < 2
                     or not all(isinstance(target, str) and target in available for target in targets)
                     or len(set(targets)) != len(targets)):
                 raise ValueError('请选择至少两个有效的同步窗口')
-            primary = request.get('primary')
             if primary is not None and primary not in targets:
                 raise ValueError('主窗口必须是已勾选的同步窗口')
-            if self.mouse_sync_targets:
-                raise ValueError('鼠标同步已开启')
-            self.mouse_sync_targets = tuple(targets)
-            return dict(targets=targets, primary=primary)
-        if command == 'mouse_sync_resize':
-            if not self.mouse_sync_targets or self.processes:
-                raise ValueError('请先开启鼠标同步并停止所有脚本任务')
-            sizes = {720: (1280, 720), 480: (854, 480), 360: (640, 360)}
-            resolution = request.get('resolution')
-            if type(resolution) is not int or resolution not in sizes:
-                raise ValueError('不支持的同步分辨率')
-            self.mouse_sync_restore = True
-            errors = self.resize_mouse_sync(sizes[resolution])
-            if resolution == 720 and not errors:
-                self.mouse_sync_restore = False
-            return dict(resolution=resolution, errors=errors)
+            self.mouse_sync_active = True
+            return dict(targets=targets, primary=primary, all_windows=select_all)
         if command == 'mouse_sync_end':
-            return dict(errors=self.end_mouse_sync())
+            self.mouse_sync_active = False
+            return {}
+        if command in ('window_arrangement', 'arrange_windows', 'close_windows'):
+            if sys.platform != 'win32':
+                raise ValueError('当前平台不支持窗口调整')
+            from window_arrangement import arrange_windows, close_windows, inspect_windows, monitors
+            windows = self.arrangement_windows()
+            result = {}
+            if command == 'arrange_windows':
+                result = arrange_windows(request.get('device'), request.get('positions'), windows)
+            elif command == 'close_windows':
+                close_all = request.get('all_windows') is True
+                targets = [window['target'] for window in windows] if close_all else request.get('targets')
+                if close_all and not targets:
+                    result = dict(closed=[], errors=[])
+                else:
+                    result = close_windows(targets, windows, self.processes, self.stop)
+                if close_all:
+                    self.mouse_sync_active = False
+                result['all_windows'] = close_all
+                windows = self.arrangement_windows()
+            return dict(result, monitors=monitors(), windows=inspect_windows(windows))
         if command == 'hello':
             # Upstream ignores its generated JSON translation file. Keep the
             # shared UI text available in a fresh source clone as well.
@@ -180,7 +200,7 @@ class Runtime:
             if command == 'set':
                 key = tuple(map(convert_to_underscore, (task, request['group'], request['argument'])))
                 if key == ('script', 'desktop', 'window_target'):
-                    raise ValueError('请在执行面板选择桌面窗口')
+                    raise ValueError('请在窗口绑定页选择桌面窗口')
                 if desktop_manages_setting(*key):
                     raise ValueError('桌面版自动管理此设置')
                 if not set_task_arg(config, task, request['group'], request['argument'], request['value']):
@@ -209,6 +229,15 @@ class Runtime:
             self.check_name(name)
             if name not in self.list_configs():
                 raise ValueError('配置不存在')
+            if mode == 'candidate':
+                from module.device.method.desktop_impl import desktop_selected_window
+                from win32gui import GetWindowText
+
+                target = request.get('target')
+                if not isinstance(target, str):
+                    raise ValueError('请选择要预览的窗口')
+                pid, hwnd = desktop_selected_window(target)
+                return dict(hwnd=hwnd, pid=pid, title=GetWindowText(hwnd))
             if mode == 'live' and name in self.processes:
                 process, _, _ = self.processes[name]
                 process.stdin.write(f"{request['id']}\n")
@@ -313,36 +342,58 @@ class Runtime:
         return next((owner for owner, claimed_pid in self.window_claims.items()
                      if claimed_pid == pid and owner != name), None)
 
+    def saved_desktop_settings(self, exclude=None):
+        from module.config.config import ConfigModel
+        for name in self.list_configs():
+            if name == exclude:
+                continue
+            try:
+                settings = ConfigModel.read_json(name).get('script', {}).get('desktop', {})
+            except (OSError, ValueError, AttributeError):
+                continue
+            if isinstance(settings, dict):
+                yield name, settings
+
     def desktop_windows(self, config):
         from module.device.method.desktop_impl import (
             desktop_window_identity, desktop_window_titles, list_desktop_windows)
+        bindings = {}
+        for name, settings in self.saved_desktop_settings(exclude=config.config_name):
+            target = settings.get('window_target')
+            if isinstance(target, str) and target:
+                bindings.setdefault(target, name)
         windows = []
         for window in list_desktop_windows(desktop_window_titles(config), selectable=True):
             target = desktop_window_identity(window['hwnd'], window['pid'])
             if target:
                 windows.append(dict(window, target=target,
+                                    bound_to=bindings.get(target),
                                     owner=self.window_owner(window['pid'], config.config_name)))
         return windows
 
-    def resize_mouse_sync(self, size):
-        from module.device.method.desktop_impl import desktop_resize_selected_window
-        from module.exception import RequestHumanTakeover
-        errors = []
-        for target in self.mouse_sync_targets:
-            hwnd = target.split(':', 1)[0]
-            try:
-                if not desktop_resize_selected_window(target, *size):
-                    errors.append(f'窗口 {hwnd} 未能调整到 {size[0]}×{size[1]}')
-            except RequestHumanTakeover as exc:
-                errors.append(f'窗口 {hwnd}：{exc}')
-        return errors
+    def arrangement_windows(self):
+        from module.device.method.desktop_impl import (
+            DESKTOP_WINDOW_TITLES, DesktopWindow, desktop_window_identity, list_desktop_windows)
+        titles = set(DESKTOP_WINDOW_TITLES)
+        bindings = {}
+        pinned_targets = set()
+        for name, settings in self.saved_desktop_settings():
+            title = settings.get('window_title')
+            if isinstance(title, str) and title.strip():
+                titles.add(title.strip())
+            target = settings.get('window_target')
+            if isinstance(target, str) and target:
+                bindings.setdefault(target, name)
+                if name in self.processes and DesktopWindow.desktop_window_pos_parsed(settings.get('window_pos')):
+                    pinned_targets.add(target)
 
-    def end_mouse_sync(self):
-        try:
-            return self.resize_mouse_sync((1280, 720)) if self.mouse_sync_restore else []
-        finally:
-            self.mouse_sync_targets = ()
-            self.mouse_sync_restore = False
+        windows = []
+        for window in list_desktop_windows(titles, selectable=True):
+            target = desktop_window_identity(window['hwnd'], window['pid'])
+            if target:
+                windows.append(dict(window, target=target, bound_to=bindings.get(target),
+                                    fixed_position=target in pinned_targets))
+        return windows
 
     def select_desktop_window(self, name, config, target, capture_backend=None):
         if not isinstance(target, str):
@@ -355,6 +406,8 @@ class Runtime:
                 raise ValueError('所选窗口已失效，请刷新窗口列表')
             if window['owner']:
                 raise ValueError(f"该窗口正在由配置 {window['owner']} 控制")
+            if window['bound_to']:
+                raise ValueError(f"该窗口已绑定到配置 {window['bound_to']}，请先在该配置中解除绑定")
             from module.device.method.desktop_impl import desktop_resize_selected_window
             size_ready = desktop_resize_selected_window(target)
         if target == config.script.desktop.window_target:
@@ -473,7 +526,6 @@ class Runtime:
                 self.emit(dict(event='log', config=name, text=f'任务进程结束，退出码 {code}'))
 
     def close(self):
-        self.end_mouse_sync()
         self.stop_preview()
         if self.annotator is not None:
             # The service watches this pipe and shuts down when it reaches EOF.

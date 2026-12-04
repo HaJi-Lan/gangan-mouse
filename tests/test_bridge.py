@@ -252,6 +252,36 @@ class Script:
                 switches = self.request('schema', config=name, task=task)['data']['task_switches']
                 self.assertTrue(switches[task])
 
+    def test_abyss_route_settings_appear_and_persist(self):
+        name = self.request('create', config='abyss-route')['data']['selected']
+        path = self.fixture / 'config' / f'{name}.json'
+        saved = json.loads(path.read_text(encoding='utf-8'))
+        group = 'abyss_shadows_route'
+        saved['abyss_shadows'].pop(group, None)
+        path.write_text(json.dumps(saved), encoding='utf-8')
+
+        def fields():
+            groups = self.request('schema', config=name, task='AbyssShadows')['data']['groups']
+            return {field['name']: field for field in groups[group]}
+
+        current = fields()
+        self.assertEqual(current['entry_area']['value'], 'leopard')
+        self.assertEqual(current['entry_area']['enumEnum'], ['leopard', 'fox', 'peacock', 'dragon', 'random'])
+        self.assertEqual(current['challenge_order']['value'], 'elite_general_boss')
+        self.assertEqual(len(current['challenge_order']['enumEnum']), 7)
+        self.assertIn('random', current['challenge_order']['enumEnum'])
+        for argument, value in [('entry_area', 'random'), ('challenge_order', 'boss_general_elite')]:
+            result = self.request('set', config=name, task='AbyssShadows', group=group,
+                                  argument=argument, value=value)
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(fields()[argument]['value'], value)
+        result = self.request('set', config=name, task='AbyssShadows', group=group,
+                              argument='challenge_order', value='invalid')
+        self.assertFalse(result['ok'], result)
+        saved = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual(saved['abyss_shadows'][group],
+                         {'entry_area': 'random', 'challenge_order': 'boss_general_elite'})
+
     def test_unported_upstream_tasks_cannot_be_loaded_or_enabled(self):
         for task in ('FutureUpstreamTask', 'future_upstream_task'):
             self.assertFalse(self.request('schema', config='oas1', task=task)['ok'])
@@ -424,6 +454,7 @@ class Script:
         self.assertIn(duplicate, copied['data']['configs'])
         self.assertEqual(path.read_bytes(), original)
         saved = json.loads((self.fixture / f'config/{duplicate}.json').read_text('utf-8'))
+        settings['script']['desktop']['window_target'] = ''
         self.assertEqual(saved, dict(settings, config_name=duplicate, running_task=''))
         self.assertFalse(self.request('copy', config=source, new_name=duplicate)['ok'])
 
@@ -458,13 +489,37 @@ class Script:
 
         # SetWindowPos sends messages to the owner thread, so give the test windows a message loop.
         code = '''
+import ctypes
 import json
-from win32con import WS_POPUP, WS_VISIBLE
-from win32gui import CreateWindow, PumpMessages
-def window(x, width, owner=0):
-    return CreateWindow('Static', '阴阳师-网易游戏', WS_POPUP | WS_VISIBLE,
+from ctypes import wintypes
+from win32con import WM_SIZE, WM_TIMER, WS_POPUP, WS_VISIBLE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER
+from win32gui import CreateWindow, DefWindowProc, PumpMessages, RegisterClass, SetWindowPos, WNDCLASS
+
+user32 = ctypes.windll.user32
+user32.SetTimer.argtypes = (wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p)
+user32.KillTimer.argtypes = (wintypes.HWND, ctypes.c_size_t)
+first_resize = True
+
+def window_proc(hwnd, message, wparam, lparam):
+    global first_resize
+    if first_resize and message == WM_SIZE and lparam == (1280 | (720 << 16)):
+        first_resize = False
+        user32.SetTimer(hwnd, 1, 50, None)
+    if message == WM_TIMER and wparam == 1:
+        user32.KillTimer(hwnd, 1)
+        SetWindowPos(hwnd, 0, 0, 0, 1278, 720, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER)
+        return 0
+    return DefWindowProc(hwnd, message, wparam, lparam)
+
+window_class = WNDCLASS()
+window_class.lpszClassName = 'GanganMouseDelayedResizeTest'
+window_class.lpfnWndProc = window_proc
+RegisterClass(window_class)
+
+def window(x, width, owner=0, class_name='Static'):
+    return CreateWindow(class_name, '阴阳师-网易游戏', WS_POPUP | WS_VISIBLE,
                         x, -20000, width, width, owner, 0, 0, None)
-first = window(-20000, 100)
+first = window(-20000, 100, class_name=window_class.lpszClassName)
 second = window(-19900, 100)
 third = window(-19800, 100)
 print(json.dumps([first, second, third, window(-20000, 30, first)]), flush=True)
@@ -479,8 +534,8 @@ PumpMessages()
 
     def check_desktop_window_switch(self, first_name, other_name, first_hwnd, second_hwnd, third_hwnd, popup):
         import ctypes
-        from win32con import WM_CLOSE
-        from win32gui import GetClientRect, IsWindow, PostMessage
+        from win32con import SW_MINIMIZE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER
+        from win32gui import GetClientRect, IsWindow, SetWindowPos, ShowWindow
 
         def size(hwnd):
             user32 = ctypes.windll.user32
@@ -505,8 +560,23 @@ PumpMessages()
         selected = self.request('select_desktop_window', config=first_name, target=first)
         self.assertTrue(selected['ok'], selected)
         self.assertTrue(selected['data']['size_ready'])
+        # The first window can settle at 1278x720 after SetWindowPos has returned.
+        time.sleep(0.15)
         self.assertEqual(size(first_hwnd), (1280, 720))
         self.assertEqual(size(second_hwnd), second_original)
+        candidates = self.request('desktop_windows', config=other_name)['data']['windows']
+        self.assertEqual(next(window for window in candidates if window['target'] == first)['bound_to'], first_name)
+        duplicate = self.request('select_desktop_window', config=other_name, target=first)
+        self.assertFalse(duplicate['ok'], duplicate)
+        self.assertIn(first_name, duplicate['error'])
+        preview = self.request('preview', config=other_name, mode='candidate', target=second)
+        self.assertTrue(preview['ok'], preview)
+        self.assertEqual(preview['data']['hwnd'], second_hwnd)
+        self.assertEqual(size(second_hwnd), second_original)
+        self.assertEqual(self.request('schema', config=other_name, task='Script')['data']['window_target'], '')
+        different = self.request('select_desktop_window', config=other_name, target=windows[third_hwnd])
+        self.assertTrue(different['ok'], different)
+        self.assertTrue(self.request('select_desktop_window', config=other_name, target='')['ok'])
         preview = self.request('preview', config=first_name, mode='idle')
         self.assertTrue(preview['ok'], preview)
         self.assertEqual(preview['data']['hwnd'], first_hwnd)
@@ -517,6 +587,7 @@ PumpMessages()
         self.assertTrue(started['ok'], started)
         self.assertEqual(psutil.Process(started['data']['pid']).environ()['GANGAN_CAPTURE_BACKEND'], 'auto')
         self.assertFalse(self.request('mouse_sync_begin', config=first_name, targets=[first, second])['ok'])
+        self.assertFalse(self.request('mouse_sync_begin', all_windows=True)['ok'])
         self.assertFalse(self.request('select_desktop_window', config=other_name, target=first)['ok'])
         reselected = self.request('select_desktop_window', config=first_name, target=first)
         self.assertTrue(reselected['ok'], reselected)
@@ -543,40 +614,93 @@ PumpMessages()
         self.assertTrue(preview['ok'], preview)
         self.assertEqual(preview['data']['hwnd'], second_hwnd)
         self.assertTrue(self.request('preview', mode='off')['ok'])
-        self.assertFalse(self.request('mouse_sync_resize', resolution=480)['ok'])
         invalid = self.request('mouse_sync_begin', config=first_name, targets=[first, second],
                                primary=windows[third_hwnd])
         self.assertFalse(invalid['ok'], invalid)
         self.assertIn('主窗口', invalid['error'])
-        sync = self.request('mouse_sync_begin', config=first_name, targets=[first, second], primary=first)
+        SetWindowPos(first_hwnd, 0, 0, 0, 100, 100, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER)
+        first_before_sync = size(first_hwnd)
+        self.assertNotEqual(first_before_sync, (1280, 720))
+        sync = self.request('mouse_sync_begin', targets=[first, second], primary=first)
         self.assertTrue(sync['ok'], sync)
         self.assertEqual(sync['data']['primary'], first)
         self.addCleanup(self.request, 'mouse_sync_end')
         self.assertFalse(self.request('start', config=first_name)['ok'])
         self.assertFalse(self.request('start', config=other_name)['ok'])
         self.assertFalse(self.request('select_desktop_window', config=first_name, target=first)['ok'])
-        third_original = size(third_hwnd)
-        self.assertFalse(self.request('mouse_sync_resize', resolution=1080)['ok'])
-        for resolution, expected in ((480, (854, 480)), (360, (640, 360)), (720, (1280, 720)), (480, (854, 480))):
-            resized = self.request('mouse_sync_resize', resolution=resolution)
-            self.assertTrue(resized['ok'], resized)
-            self.assertEqual(resized['data']['errors'], [])
-            self.assertEqual(size(first_hwnd), expected)
-            self.assertEqual(size(second_hwnd), expected)
-            self.assertEqual(size(third_hwnd), third_original)
+        self.assertEqual(size(first_hwnd), first_before_sync)
         stopped = self.request('mouse_sync_end')
         self.assertTrue(stopped['ok'], stopped)
-        self.assertEqual(stopped['data']['errors'], [])
-        self.assertEqual(size(first_hwnd), (1280, 720))
+        self.assertEqual(size(first_hwnd), first_before_sync)
         self.assertEqual(size(second_hwnd), (1280, 720))
-        self.assertFalse(self.request('mouse_sync_resize', resolution=360)['ok'])
+
+        third = windows[third_hwnd]
+        sync_all = self.request('mouse_sync_begin', all_windows=True, primary=first)
+        self.assertTrue(sync_all['ok'], sync_all)
+        self.assertTrue(sync_all['data']['all_windows'])
+        self.assertLessEqual({first, second, third}, set(sync_all['data']['targets']))
+        self.assertEqual(sync_all['data']['primary'], first)
+        self.assertTrue(self.request('mouse_sync_end')['ok'])
+        ShowWindow(third_hwnd, SW_MINIMIZE)
+        try:
+            invalid = self.request('mouse_sync_begin', all_windows=True, primary=third)
+            self.assertFalse(invalid['ok'], invalid)
+            self.assertIn('主窗口', invalid['error'])
+            sync_all = self.request('mouse_sync_begin', all_windows=True)
+            self.assertTrue(sync_all['ok'], sync_all)
+            self.assertLessEqual({first, second}, set(sync_all['data']['targets']))
+            self.assertNotIn(third, sync_all['data']['targets'])
+            self.assertIsNone(sync_all['data']['primary'])
+            self.assertTrue(self.request('mouse_sync_end')['ok'])
+        finally:
+            ShowWindow(third_hwnd, SW_SHOWNOACTIVATE)
+
+        arrangement = self.request('window_arrangement')
+        self.assertTrue(arrangement['ok'], arrangement)
+        rows = {window['target']: window for window in arrangement['data']['windows']}
+        self.assertEqual(rows[second]['bound_to'], first_name)
+        self.assertNotIn(popup, {window['hwnd'] for window in rows.values()})
+        screen = arrangement['data']['monitors'][0]
+        x, y, right, bottom = screen['work']
+        cell_width = (right - x) // 3
+        cell_height = min(bottom - y, (cell_width * 9 + 15) // 16)
+        placement = dict(target=first, cell=[x, y, cell_width, cell_height])
+        duplicate = self.request('arrange_windows', device=screen['device'], positions=[placement, placement])
+        self.assertFalse(duplicate['ok'], duplicate)
+        third = windows[third_hwnd]
+        next_placement = dict(target=third, cell=[x + cell_width, y, cell_width, cell_height])
+        applied = self.request('arrange_windows', device=screen['device'], positions=[placement, next_placement])
+        self.assertTrue(applied['ok'], applied)
+        self.assertEqual(applied['data']['errors'], [])
+        self.assertEqual(applied['data']['moved'], 2)
+        updated = {window['target']: window for window in applied['data']['windows']}
+        self.assertEqual(updated[first]['rect'][:2], [x, y])
+        self.assertEqual(updated[third]['rect'][:2], [x + cell_width, y])
+        self.assertEqual(updated[second]['rect'], rows[second]['rect'])
+        expected_width = min(cell_width, cell_height * 16 // 9)
+        expected_size = (expected_width, (expected_width * 9 + 8) // 16)
+        self.assertEqual(size(first_hwnd), expected_size)
+        self.assertEqual(size(third_hwnd), expected_size)
         self.assertTrue(self.request('start', config=other_name)['ok'])
         self.assertTrue(self.request('stop', config=other_name)['ok'])
-        PostMessage(second_hwnd, WM_CLOSE, 0, 0)
-        deadline = time.monotonic() + 5
-        while IsWindow(second_hwnd) and time.monotonic() < deadline:
-            time.sleep(0.01)
+        started = self.request('start', config=first_name)
+        self.assertTrue(started['ok'], started)
+        duplicate = self.request('close_windows', targets=[second, second])
+        self.assertFalse(duplicate['ok'], duplicate)
+        self.assertTrue(psutil.pid_exists(started['data']['pid']))
+        self.assertTrue(IsWindow(second_hwnd))
+        ShowWindow(third_hwnd, SW_MINIMIZE)
+        closed = self.request('close_windows', targets=[second, third, '0:0:0'])
+        self.assertTrue(closed['ok'], closed)
+        self.assertCountEqual(closed['data']['closed'], [second, third])
+        self.assertEqual(len(closed['data']['errors']), 1)
+        remaining = {window['target'] for window in closed['data']['windows']}
+        self.assertIn(first, remaining)
+        self.assertTrue(remaining.isdisjoint([second, third]))
+        self.assertFalse(psutil.pid_exists(started['data']['pid']))
         self.assertFalse(IsWindow(second_hwnd))
+        self.assertFalse(IsWindow(third_hwnd))
+        self.assertFalse(self.request('preview', config=first_name, mode='candidate', target=second)['ok'])
         self.assertFalse(self.request('start', config=first_name)['ok'])
         self.assertFalse(self.request('select_desktop_window', config=first_name, target=second)['ok'])
         self.assertTrue(IsWindow(first_hwnd))

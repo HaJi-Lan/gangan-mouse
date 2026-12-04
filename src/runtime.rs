@@ -111,7 +111,7 @@ impl Drop for Bridge {
 
 pub enum Work {
     Request(Value),
-    CheckUpdate(crate::update::Source, Sender<Result<Option<crate::update::UpdatePlan>, String>>),
+    CheckUpdate(Sender<Result<Option<crate::update::UpdatePlan>, String>>),
     InstallUpdate(crate::update::UpdatePlan),
     Quit,
 }
@@ -162,18 +162,26 @@ impl Worker {
                             let _ = events_tx.send(event);
                         }
                     }
-                    Work::CheckUpdate(source, result) => {
+                    Work::CheckUpdate(result) => {
                         let layout = layout.clone();
                         thread::spawn(move || {
-                            let _ = result.send(crate::update::check(&layout, &source));
+                            let _ = result.send(crate::update::check(&layout));
                         });
                     }
                     Work::InstallUpdate(plan) => {
+                        let mut report = |message: &str, percent: Option<u8>| {
+                            let _ = events_tx.send(json!({"event":"update_progress","message":message,"percent":percent}));
+                        };
+                        report("正在停止任务运行环境…", None);
                         bridge.take();
-                        let result = crate::update::install(&layout, plan);
+                        let result = crate::update::install_with_progress(&layout, plan, &mut report);
+                        if matches!(&result, Ok(data) if data["handoff"] == true) {
+                            let _ = events_tx.send(json!({"event":"update_handoff"}));
+                            break;
+                        }
                         let _ = events_tx.send(match result {
                             Ok(data) => json!({"event":"updated","data":data}),
-                            Err(error) => json!({"event":"error","error":error}),
+                            Err(error) => json!({"event":"update_failed","error":error}),
                         });
                         bridge = start(&events_tx);
                     }

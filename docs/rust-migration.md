@@ -49,7 +49,7 @@ $env:GANGAN_NATIVE_EXE = $env:GANGAN_TEST_NATIVE
 
 ## 发布 Windows 基础包
 
-安装基础包后，在「更新软件」选择更新地址和分支，再点击「检查更新」。任务脚本、常规素材和文档可以通过「确认更新」快进到检查时显示的提交。检查以已安装版本为基准。Rust、内嵌资源、Python 依赖、随包工具或 DLL 发生变化时，程序显示原因，并引导用户到 GitHub Releases 下载包含该更新的 Windows 基础包。
+安装含 `GanganMouseUpdater.exe` 的基础包后，点击「检查更新」即可检查 GitHub 的 `main` 分支。任务脚本、常规素材和文档可以通过「确认更新」快进到检查时显示的提交。Rust、内嵌资源、Python 依赖、随包工具或 DLL 发生变化时，软件检查与 `main` 兼容的 GitHub 正式发行版，确认后下载完整 ZIP 并校验 SHA-256。更新助手等待主程序退出，替换基础包、保留用户配置和日志并重启软件。新版启动失败时会尝试恢复旧版。V1.3 等较早版本需要先手动安装一次含更新助手的基础包。
 
 首次发布或更新桌面程序和运行环境时发布 Windows 基础包。在 GitHub Actions 从 `main` 运行 **Publish Windows release**，填写版本标签（如 `V1.2`）。工作流从上一正式版本取得运行环境，编译当前提交并发布 ZIP。
 

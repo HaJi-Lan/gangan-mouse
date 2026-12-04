@@ -58,6 +58,7 @@ def stage(destination, runtime_base=None):
     git('config', 'core.autocrlf', 'true', cwd=destination)
     # A fresh clone has no credentials, developer identity, old OAS history, or local agent files.
     shutil.copy2(ROOT / 'GanganMouse.exe', destination / 'GanganMouse.exe')
+    shutil.copy2(ROOT / 'GanganMouseUpdater.exe', destination / 'GanganMouseUpdater.exe')
     if runtime_base is not None:
         if (runtime_base / 'requirements-in.txt').read_text('utf-8') != (destination / 'requirements-in.txt').read_text('utf-8'):
             raise RuntimeError('requirements-in.txt changed. Package with a toolkit prepared for this commit.')
@@ -107,7 +108,7 @@ def archive(source, output):
     with zipfile.ZipFile(output) as bundle:
         assert bundle.testzip() is None
         names = set(bundle.namelist())
-        for required in ('GanganMouse.exe', 'README.md', 'LICENSE', '.git/HEAD',
+        for required in ('GanganMouse.exe', 'GanganMouseUpdater.exe', 'README.md', 'LICENSE', '.git/HEAD',
                          'WebView2Loader.dll', 'licenses/WebView2Loader.txt',
                          'toolkit/python.exe', 'toolkit/Git/cmd/git.exe'):
             assert 'GanganMouse/' + required in names, required

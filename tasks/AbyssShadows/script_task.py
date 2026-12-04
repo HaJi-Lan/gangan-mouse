@@ -5,7 +5,6 @@
 # github    https://github.com/roarhill/oas
 
 from datetime import datetime, timedelta
-import random
 import numpy as np
 import time
 from enum import Enum
@@ -110,8 +109,14 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
         success = True
         # 进入狭间
         self.goto_abyss_shadows()
-        # 第一次默认选择神龙暗域
-        if not self.select_boss(AreaType.DRAGON):
+        smart = cfg.abyss_shadows_combat_time.CombatTime_enable
+        first_area = AreaType.DRAGON
+        if not smart:
+            area_names, enemy_names = cfg.abyss_shadows_route.resolve()
+            area_order = tuple(getattr(AreaType, name.upper()) for name in area_names)
+            enemy_order = tuple(EmemyType[name.upper()] for name in enemy_names)
+            first_area = area_order[0]
+        if not self.select_boss(first_area):
             logger.warning("Failed to enter abyss shadows")
             self.goto_main()
             self.set_next_run(task='AbyssShadows', finish=False, server=True, success=False)
@@ -123,41 +128,25 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
         self.wait_until_disappear(self.I_WAIT_TO_START)
         self.device.stuck_record_clear()
 
-        # 未开启智能伤害准备攻打精英、副将、首领
-        if not cfg.abyss_shadows_combat_time.CombatTime_enable:
-            while 1:
-                # 点击战报按钮
-                find_list = [EmemyType.BOSS, EmemyType.GENERAL, EmemyType.ELITE]
-                for enemy_type in find_list:
-                    # 寻找敌人并开始战斗,
+        # 常规模式按本轮选定的顺序挑战，每个暗域最多访问一次
+        if not smart:
+            for visited in range(1, len(area_order) + 1):
+                for enemy_type in enemy_order:
                     if not self.find_enemy(enemy_type):
-                        logger.warning(f"Failed to find {enemy_type.name} enemy, exit")
-                        break
+                        logger.warning(f"Failed to find {enemy_type.name} enemy")
                 logger.info(f"Current fight times: boss {self.boss_fight_count} times, general {self.general_fight_count}  times, elite {self.elite_fight_count} times")
-                # 正常应该打完一个区域了，检查攻打次数，如没打够则切换到下一个区域，默认神龙 -> 孔雀 -> 白藏主 -> 黑豹
                 if self.boss_fight_count >= 2 and self.general_fight_count >= 4 and self.elite_fight_count >= 6:
-                    success = True
                     break
-                else:
-                    #切换区域之前关闭战报
-                    self.appear_then_click(self.I_ABYSS_MAP_EXIT, interval=1)
-                    current_area = self.check_current_area()
-                    logger.info(f"Current area is {current_area}, switch to next area")
-                    if current_area == AreaType.DRAGON:
-                        self.change_area(AreaType.PEACOCK)
-                        continue
-                    elif current_area == AreaType.PEACOCK:
-                        self.change_area(AreaType.FOX)
-                        continue
-                    elif current_area == AreaType.FOX:
-                        self.change_area(AreaType.LEOPARD)
-                        continue
-                    else:
-                        logger.warning("All enemy types have been defeated, but not enough emeny to fight, exit")
-                        break
+                if visited == len(area_order):
+                    logger.warning("All areas visited before reaching the fight targets")
+                    break
+                self.appear_then_click(self.I_ABYSS_MAP_EXIT, interval=1)
+                current_area = self.check_current_area()
+                next_index = (area_order.index(current_area) + 1) % len(area_order)
+                self.change_area(area_order[next_index])
 
         # 开启智能伤害
-        if cfg.abyss_shadows_combat_time.CombatTime_enable:
+        if smart:
             while True:
                 # 1. 先攻打 1 个 BOSS
                 if self.boss_fight_count < 2:
@@ -262,42 +251,41 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
         '''
         while 1:
             self.screenshot()
-            if self.appear(self.I_PEACOCK_AREA):
-                return AreaType.PEACOCK
-            elif self.appear(self.I_DRAGON_AREA):
-                return AreaType.DRAGON
-            elif self.appear(self.I_FOX_AREA):
-                return AreaType.FOX
-            elif self.appear(self.I_LEOPARD_AREA):
-                return AreaType.LEOPARD
-            else:
-                continue
+            area = self._area_on_screen()
+            if area is not None:
+                return area
+
+    def _area_on_screen(self):
+        for area, title in (
+            (AreaType.PEACOCK, self.I_PEACOCK_AREA),
+            (AreaType.DRAGON, self.I_DRAGON_AREA),
+            (AreaType.FOX, self.I_FOX_AREA),
+            (AreaType.LEOPARD, self.I_LEOPARD_AREA),
+        ):
+            if self.appear(title):
+                return area
 
     def change_area(self, area_name: AreaType) -> bool:
         ''' 切换到下个区域
         :return 
         '''
         while 1:
+            self.screenshot()
             # 确保切换区域前不在战报页面
             if self.appear_then_click(self.I_ABYSS_MAP_EXIT, interval=1):
                 continue
-            self.screenshot()
-            # 判断当前区域是否正确
-            current_area = self.check_current_area()
-            if current_area == area_name:
-                break
             # 切换区域界面
             if self.appear(self.I_ABYSS_DRAGON):
                 self.select_boss(area_name)
                 logger.info(f"Switch to {area_name.name}")
-                continue      
+                continue
+            if self._area_on_screen() == area_name:
+                return True
             # 点击更换领域按钮
             if self.appear_then_click(self.I_CHANGE_AREA,interval=4):
                 logger.info(f"Click {self.I_CHANGE_AREA.name}")
                 continue
                   
-        return True
-    
     def goto_main(self):
         ''' 保持好习惯，一个任务结束了就返回庭院，方便下一任务的开始或者是出错重启
         '''

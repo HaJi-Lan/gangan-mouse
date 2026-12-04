@@ -834,6 +834,10 @@
       "delay_date": 1,
       "float_time": "00:00:00"
     },
+    "abyss_shadows_route": {
+      "entry_area": "leopard",
+      "challenge_order": "elite_general_boss"
+    },
     "abyss_shadows_time": {
       "custom_run_time_friday": "19:00:00",
       "custom_run_time_saturday": "19:00:00",

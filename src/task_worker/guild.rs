@@ -38,7 +38,7 @@ pub(super) enum Step {
     Dokan { action: dokan::Step },
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Area {
     Dragon,
@@ -47,7 +47,7 @@ pub(super) enum Area {
     Leopard,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Enemy {
     Boss,
@@ -199,6 +199,22 @@ struct AbyssSettings {
     soul: SoulSettings,
     smart: bool,
     weekday: u8,
+    route: Option<AbyssRoute>,
+}
+
+#[derive(Deserialize)]
+struct AbyssRoute {
+    areas: [Area; 4],
+    enemies: [Enemy; 3],
+}
+
+impl Default for AbyssRoute {
+    fn default() -> Self {
+        Self {
+            areas: [Area::Leopard, Area::Fox, Area::Peacock, Area::Dragon],
+            enemies: [Enemy::Elite, Enemy::General, Enemy::Boss],
+        }
+    }
 }
 
 const ENEMIES: [(Enemy, u32); 3] = [(Enemy::Boss, 2), (Enemy::General, 4), (Enemy::Elite, 6)];
@@ -210,7 +226,9 @@ fn abyss<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
         return step(io, Step::PlanAbyss { weekday: 4, days: 4 - settings.weekday });
     }
     step::<(), _, _>(io, Step::EnterAbyss)?;
-    if !step::<bool, _, _>(io, Step::SelectAbyss { area: Area::Dragon })? {
+    let route = settings.route.unwrap_or_default();
+    let first_area = if settings.smart { Area::Dragon } else { route.areas[0] };
+    if !step::<bool, _, _>(io, Step::SelectAbyss { area: first_area })? {
         step::<(), _, _>(io, Step::ReturnHome)?;
         return schedule(io, false, false);
     }
@@ -218,7 +236,23 @@ fn abyss<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     step::<(), _, _>(io, Step::WaitAbyss)?;
     mark(io, None, true)?;
 
-    if settings.smart {
+    if !settings.smart {
+        for visited in 1..=route.areas.len() {
+            for kind in route.enemies {
+                step::<bool, _, _>(io, Step::FindEnemy { kind })?;
+            }
+            if abyss_complete(step(io, Step::FightCounts)?) || visited == route.areas.len() {
+                break;
+            }
+            io.appear_click("I_ABYSS_MAP_EXIT", Some(1.0))?;
+            let area: Option<Area> = step(io, Step::CurrentArea)?;
+            let Some(index) = route.areas.iter().position(|&candidate| Some(candidate) == area) else {
+                break;
+            };
+            let next = route.areas[(index + 1) % route.areas.len()];
+            step::<(), _, _>(io, Step::ChangeArea { area: next })?;
+        }
+    } else {
         let counts: [u32; 3] = step(io, Step::FightCounts)?;
         for ((kind, limit), count) in ENEMIES.into_iter().zip(counts) {
             if count < limit {
@@ -227,22 +261,6 @@ fn abyss<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
         }
         if !abyss_complete(step(io, Step::FightCounts)?) {
             find_enemies(io)?;
-        }
-    } else {
-        loop {
-            find_enemies(io)?;
-            if abyss_complete(step(io, Step::FightCounts)?) {
-                break;
-            }
-            io.appear_click("I_ABYSS_MAP_EXIT", Some(1.0))?;
-            let area: Option<Area> = step(io, Step::CurrentArea)?;
-            let next = match area {
-                Some(Area::Dragon) => Area::Peacock,
-                Some(Area::Peacock) => Area::Fox,
-                Some(Area::Fox) => Area::Leopard,
-                _ => break,
-            };
-            step::<(), _, _>(io, Step::ChangeArea { area: next })?;
         }
     }
     step::<(), _, _>(io, Step::ReturnHome)?;

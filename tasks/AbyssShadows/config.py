@@ -4,7 +4,10 @@
 # @note     draft version without full test
 # github    https://github.com/roarhill/oas
 
-from pydantic import BaseModel, Field
+from enum import Enum
+from random import choice, sample
+
+from pydantic import BaseModel, ConfigDict, Field
 # from pygments.lexer import default
 # from scripts.regsetup import description
 
@@ -12,6 +15,41 @@ from tasks.Component.GeneralBattle.config_general_battle import GeneralBattleCon
 from tasks.Component.SwitchSoul.switch_soul_config import SwitchSoulConfig
 from tasks.Component.config_base import ConfigBase, Time
 from tasks.Component.config_scheduler import Scheduler
+
+
+class AbyssEntryArea(str, Enum):
+    LEOPARD = 'leopard'
+    FOX = 'fox'
+    PEACOCK = 'peacock'
+    DRAGON = 'dragon'
+    RANDOM = 'random'
+
+
+class AbyssChallengeOrder(str, Enum):
+    ELITE_GENERAL_BOSS = 'elite_general_boss'
+    ELITE_BOSS_GENERAL = 'elite_boss_general'
+    GENERAL_ELITE_BOSS = 'general_elite_boss'
+    GENERAL_BOSS_ELITE = 'general_boss_elite'
+    BOSS_ELITE_GENERAL = 'boss_elite_general'
+    BOSS_GENERAL_ELITE = 'boss_general_elite'
+    RANDOM = 'random'
+
+
+class AbyssShadowsRoute(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
+
+    entry_area: AbyssEntryArea = AbyssEntryArea.LEOPARD
+    challenge_order: AbyssChallengeOrder = AbyssChallengeOrder.ELITE_GENERAL_BOSS
+
+    def resolve(self) -> tuple[tuple[str, ...], list[str]]:
+        areas = ('leopard', 'fox', 'peacock', 'dragon')
+        first_area = choice(areas) if self.entry_area == AbyssEntryArea.RANDOM else self.entry_area.value
+        start = areas.index(first_area)
+        enemies = (sample(('elite', 'general', 'boss'), 3)
+                   if self.challenge_order == AbyssChallengeOrder.RANDOM
+                   else self.challenge_order.value.split('_'))
+        return areas[start:] + areas[:start], enemies
+
 
 class AbyssShadowsTime(ConfigBase):
     # 自定义运行时间
@@ -28,6 +66,7 @@ class AbyssShadowsCombatTime(BaseModel):
 
 class AbyssShadows(ConfigBase):
     scheduler: Scheduler = Field(default_factory=Scheduler)
+    abyss_shadows_route: AbyssShadowsRoute = Field(default_factory=AbyssShadowsRoute)
     abyss_shadows_time: AbyssShadowsTime = Field(default_factory=AbyssShadowsTime)
     abyss_shadows_combat_time: AbyssShadowsCombatTime = Field(default_factory=AbyssShadowsCombatTime)
     general_battle_config: GeneralBattleConfig = Field(default_factory=GeneralBattleConfig)

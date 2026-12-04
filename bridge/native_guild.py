@@ -21,9 +21,13 @@ class GuildTask(NativeTask):
                         areas=len(self._native_module.area_map))
         if command == 'AbyssShadows':
             config = self.config.abyss_shadows
-            return dict(soul=config.switch_soul_config.model_dump(),
-                        smart=config.abyss_shadows_combat_time.CombatTime_enable,
-                        weekday=datetime.now().weekday())
+            smart = config.abyss_shadows_combat_time.CombatTime_enable
+            weekday = datetime.now().weekday()
+            route = None
+            if not smart and weekday >= 4:
+                areas, enemies = config.abyss_shadows_route.resolve()
+                route = dict(areas=areas, enemies=enemies)
+            return dict(soul=config.switch_soul_config.model_dump(), smart=smart, weekday=weekday, route=route)
         if command == 'DemonRetreat':
             return self.config.demon_retreat.switch_soul_config.model_dump(), datetime.now().weekday()
         if command == 'Dokan':

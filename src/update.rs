@@ -3,9 +3,11 @@ use serde_json::{json, Value};
 use std::{fs::{self, OpenOptions}, io::Write, path::Path, process::Command};
 
 mod source;
-pub use source::{Branch, Platform, Source};
+mod release;
+use source::{Branch, GITHUB_REPOSITORY, GITEE_REPOSITORY};
 
 pub const RELEASES_URL: &str = "https://github.com/HaJi-Lan/gangan-mouse/releases";
+type Progress<'a> = dyn FnMut(&str, Option<u8>) + 'a;
 
 fn git_bytes(layout: &Layout, args: &[&str]) -> Result<Vec<u8>, String> {
     let git_root = layout.python.parent().unwrap_or(&layout.upstream).join("Git");
@@ -101,7 +103,12 @@ fn write_core(root: &Path, name: &str, data: &Option<Vec<u8>>) -> Result<(), Str
     }
 }
 
-fn install_core(layout: &Layout, changes: &[CoreChange]) -> Result<(), String> {
+fn install_core(layout: &Layout, changes: &[CoreChange], report: &mut Progress<'_>) -> Result<(), String> {
+    let count = changes.len();
+    let mut percent = 0;
+    if count != 0 {
+        report("正在同步任务文件…", Some(percent));
+    }
     for (index, change) in changes.iter().enumerate() {
         if let Err(error) = write_core(&layout.upstream, &change.name, &change.next) {
             let mut failures = vec![];
@@ -110,13 +117,17 @@ fn install_core(layout: &Layout, changes: &[CoreChange]) -> Result<(), String> {
             }
             return Err(if failures.is_empty() { error } else { format!("{error}；恢复任务文件失败：{}", failures.join("；")) });
         }
+        let next = ((index + 1) * 100 / count) as u8;
+        if next != percent {
+            percent = next;
+            report("正在同步任务文件…", Some(percent));
+        }
     }
     Ok(())
 }
 
 pub fn sync(layout: &Layout) -> Result<Value, String> {
-    let source = Source::load(&layout.root)?;
-    let plan = check_git_with(layout, source.platform.repository(), source.branch)?;
+    let plan = plan_for(layout)?;
     install(layout, plan)
 }
 
@@ -146,6 +157,8 @@ pub struct UpdatePlan {
     baseline: String,
     available: bool,
     release_reason: Option<ReleaseReason>,
+    release: Option<release::Release>,
+    release_error: Option<String>,
 }
 
 impl UpdatePlan {
@@ -157,24 +170,46 @@ impl UpdatePlan {
         self.release_reason.map(ReleaseReason::description)
     }
 
+    pub fn release_package(&self) -> Option<(&str, u64)> {
+        self.release.as_ref().map(|release| (release.tag.as_str(), release.size))
+    }
+
+    pub fn release_error(&self) -> Option<&str> {
+        self.release_error.as_deref()
+    }
+
+    fn verify_local(&self, layout: &Layout) -> Result<(), String> {
+        let (branch, head) = local_revision(layout, &self.repository)?;
+        if branch != self.local_branch || head != self.before || installed_revision(layout, &head)? != self.baseline {
+            return Err("本地版本已变化，请重新检查更新。".into());
+        }
+        Ok(())
+    }
+
     fn record(&self, files: Vec<String>) -> Value {
         json!({"source":self.repository,"branch":self.branch.name(),"release":null,
             "before":self.before,"after":self.after,"files":files,"restart_required":self.available})
     }
 }
 
-pub fn check(layout: &Layout, source: &Source) -> Result<Option<UpdatePlan>, String> {
-    let plan = check_git_with(layout, source.platform.repository(), source.branch)?;
+pub fn check(layout: &Layout) -> Result<Option<UpdatePlan>, String> {
+    let plan = plan_for(layout)?;
     Ok(plan.available.then_some(plan))
 }
 
-fn fetch_commit(layout: &Layout, repository: &str, reference: &str) -> Result<String, String> {
-    let mut args = vec![];
-    if repository == Platform::Gitee.repository() {
-        args.extend(["-c", "protocol.version=0", "-c", "credential.helper="]);
+fn plan_for(layout: &Layout) -> Result<UpdatePlan, String> {
+    let mut plan = check_git_with(layout, GITHUB_REPOSITORY, Branch::Main)?;
+    if plan.release_reason.is_some() {
+        match release::resolve(layout, &plan) {
+            Ok(release) => plan.release = Some(release),
+            Err(error) => plan.release_error = Some(error),
+        }
     }
-    args.extend(["fetch", "--no-tags", "--", repository, reference]);
-    git(layout, &args)?;
+    Ok(plan)
+}
+
+fn fetch_commit(layout: &Layout, repository: &str, reference: &str) -> Result<String, String> {
+    git(layout, &["fetch", "--no-tags", "--", repository, reference])?;
     git(layout, &["rev-parse", "FETCH_HEAD^{commit}"])
 }
 
@@ -201,7 +236,7 @@ fn local_revision(layout: &Layout, repository: &str) -> Result<(String, String),
     }
     let origin = git(layout, &["remote", "get-url", "origin"])?;
     if !same_source(&origin, repository)
-        && !Platform::ALL.into_iter().any(|platform| same_source(&origin, platform.repository())) {
+        && ![GITHUB_REPOSITORY, GITEE_REPOSITORY].into_iter().any(|allowed| same_source(&origin, allowed)) {
         return Err("更新来源不匹配，需要本项目的 GitHub 或 Gitee 仓库。".into());
     }
     let branch = git(layout, &["symbolic-ref", "--short", "HEAD"])?;
@@ -226,7 +261,7 @@ fn check_git_with(layout: &Layout, repository: &str, branch: Branch) -> Result<U
         return Err("任务版本记录无效，已取消更新。".into());
     }
     let after = fetch_branch(layout, repository, branch)?;
-    let missing_executable = !layout.root.join("GanganMouse.exe").is_file();
+    let missing_executable = !layout.root.join(crate::update_paths::APP).is_file();
     let available = if contains_commit(layout, &after, &before)? && contains_commit(layout, &after, &baseline)? {
         before != after || baseline != after || missing_executable
     } else if contains_commit(layout, &before, &after)? && contains_commit(layout, &baseline, &after)? {
@@ -254,7 +289,8 @@ fn check_git_with(layout: &Layout, repository: &str, branch: Branch) -> Result<U
             (false, false) => None,
         };
     }
-    Ok(UpdatePlan { repository: repository.into(), branch, local_branch, before, after, baseline, available, release_reason })
+    Ok(UpdatePlan { repository: repository.into(), branch, local_branch, before, after, baseline,
+        available, release_reason, release: None, release_error: None })
 }
 
 fn files_changed(layout: &Layout, base: &str, after: &str, paths: &[&str]) -> Result<bool, String> {
@@ -264,21 +300,26 @@ fn files_changed(layout: &Layout, base: &str, after: &str, paths: &[&str]) -> Re
 }
 
 pub fn install(layout: &Layout, plan: UpdatePlan) -> Result<Value, String> {
+    install_with_progress(layout, plan, &mut |_, _| {})
+}
+
+pub fn install_with_progress(layout: &Layout, plan: UpdatePlan, report: &mut Progress<'_>) -> Result<Value, String> {
+    report("正在核对本地版本…", None);
+    if let Some(release) = &plan.release {
+        return release::handoff(layout, &plan, release, report);
+    }
     if let Some(reason) = plan.release_reason() {
+        if let Some(error) = plan.release_error() {
+            return Err(format!("{reason} {error} {RELEASES_URL}"));
+        }
         return Err(format!("{reason} 请下载包含此更新的 Windows 基础包。{RELEASES_URL}"));
     }
-    let UpdatePlan { repository, local_branch, before, after, baseline, .. } = &plan;
-    let verify_local = || {
-        let (branch, head) = local_revision(layout, repository)?;
-        if &branch != local_branch || &head != before || installed_revision(layout, before)? != *baseline {
-            return Err("本地版本已变化，请重新检查更新。".into());
-        }
-        Ok::<(), String>(())
-    };
-    verify_local()?;
+    let UpdatePlan { before, after, baseline, .. } = &plan;
+    plan.verify_local(layout)?;
     if !plan.available {
         return Ok(plan.record(vec![]));
     }
+    report("正在准备更新文件…", None);
     let changes = runtime_changes(layout, baseline, after)?;
     let files = git_bytes(layout, &["diff", "--name-only", "-z", before, after])?;
     let files: Vec<_> = files.split(|b| *b == 0).filter(|name| !name.is_empty()).map(|name| String::from_utf8_lossy(name).to_string()).collect();
@@ -291,9 +332,11 @@ pub fn install(layout: &Layout, plan: UpdatePlan) -> Result<Value, String> {
         crate::native::config_file::replace(&marker, revision.as_bytes()).map_err(|e| e.to_string())
     };
     write_revision(baseline)?;
+    report("正在应用 Git 提交…", None);
     git(layout, &["merge", "--ff-only", "--no-overwrite-ignore", after])
         .map_err(|error| format!("无法应用 Git 更新，请检查本地修改或冲突。\n{error}"))?;
-    install_core(layout, &changes)?;
+    install_core(layout, &changes, report)?;
+    report("正在保存更新记录…", None);
     write_revision(after).map_err(|e| format!("更新已完成，但任务版本记录失败：{e}"))?;
     let record = plan.record(files);
     writeln!(history, "{record}").map_err(|e| format!("更新已完成，但记录失败：{e}"))?;

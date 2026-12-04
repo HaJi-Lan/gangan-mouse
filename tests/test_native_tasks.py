@@ -346,16 +346,58 @@ try:
     assert task._native_rule('I_REALM_RAID') is task._native_module.RealmRaidAssets.I_REALM_RAID
     task.plan_tomorrow_ryoutoppa.assert_called_once()
 
-    task = task_for('AbyssShadows')
-    task._native_settings = Mock(return_value=dict(soul=model.abyss_shadows.switch_soul_config.model_dump(),
-                                                  smart=False, weekday=4))
-    task.goto_abyss_shadows = Mock()
-    task.select_boss = Mock(return_value=False)
-    task.goto_main = Mock()
-    run(task)
-    assert task.select_boss.call_args.args[0] is task._native_module.AreaType.DRAGON
-    task.goto_main.assert_called_once()
-    task.set_next_run.assert_called_once_with(task='AbyssShadows', success=False, finish=False)
+    soul = model.abyss_shadows.switch_soul_config.model_dump()
+    for smart, first_area in [(False, 'LEOPARD'), (True, 'DRAGON')]:
+        task = task_for('AbyssShadows')
+        task._native_settings = Mock(return_value=dict(soul=soul, smart=smart, weekday=4))
+        task.goto_abyss_shadows = Mock()
+        task.select_boss = Mock(return_value=False)
+        task.goto_main = Mock()
+        run(task)
+        task.select_boss.assert_called_once_with(getattr(task._native_module.AreaType, first_area))
+        task.goto_main.assert_called_once()
+        task.set_next_run.assert_called_once_with(task='AbyssShadows', success=False, finish=False)
+
+    route = model.abyss_shadows.abyss_shadows_route
+    for entry, order, first_area, visited, enemy_order in (
+        ('leopard', 'elite_general_boss', 'LEOPARD', ('LEOPARD', 'FOX', 'PEACOCK', 'DRAGON'),
+         ('ELITE', 'GENERAL', 'BOSS')),
+        ('fox', 'boss_elite_general', 'FOX', ('FOX', 'PEACOCK', 'DRAGON', 'LEOPARD'),
+         ('BOSS', 'ELITE', 'GENERAL')),
+        ('random', 'random', 'DRAGON', ('PEACOCK', 'DRAGON', 'LEOPARD', 'FOX'),
+         ('GENERAL', 'BOSS', 'ELITE')),
+    ):
+        route.entry_area = entry
+        route.challenge_order = order
+        task = task_for('AbyssShadows')
+        areas = task._native_module.AreaType
+        enemies = task._native_module.EmemyType
+        visited = [getattr(areas, area) for area in visited]
+        task.goto_abyss_shadows = Mock()
+        task.select_boss = Mock(return_value=True)
+        task.check_current_area = Mock(side_effect=visited[:-1])
+        task.goto_main = Mock()
+        task.custom_next_run = Mock()
+        actions = Mock()
+        task.find_enemy = actions.find_enemy
+        task.find_enemy.return_value = False
+        task.change_area = actions.change_area
+        with (patch('native_guild.datetime') as clock,
+              patch('tasks.AbyssShadows.config.choice', return_value='dragon') as choose,
+              patch('tasks.AbyssShadows.config.sample', return_value=['general', 'boss', 'elite']) as shuffle):
+            clock.now.return_value = datetime(2026, 12, 4)
+            run(task)
+        assert choose.call_count == int(entry == 'random')
+        assert shuffle.call_count == int(order == 'random')
+        task.select_boss.assert_called_once_with(getattr(areas, first_area))
+        fights = [call.find_enemy(enemies[kind]) for kind in enemy_order]
+        expected = fights.copy()
+        for area in visited[1:]:
+            expected.extend([call.change_area(area), *fights])
+        assert actions.mock_calls == expected
+        task.goto_main.assert_called_once()
+        task.custom_next_run.assert_called_once_with(
+            task='AbyssShadows', time_delta=1, custom_time=model.abyss_shadows.abyss_shadows_time.custom_run_time_saturday)
 
     task = task_for('DemonRetreat')
     task._native_settings = Mock(return_value=(model.demon_retreat.switch_soul_config.model_dump(), 6))

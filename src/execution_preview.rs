@@ -8,7 +8,7 @@ const WINDOW_RETRY: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub struct Preview {
-    target: Option<(String, bool)>,
+    target: Option<Target>,
     id: u64,
     invalidated: bool,
     error: Option<String>,
@@ -16,6 +16,11 @@ pub struct Preview {
     window: Option<Window>,
     next_frame: Option<Instant>,
     next_lookup: Option<Instant>,
+}
+
+struct Target {
+    config: String,
+    window: Option<String>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -26,22 +31,24 @@ struct Window {
 }
 
 impl Preview {
-    pub fn select(&mut self, worker: &Worker, config: &str, online: bool, running: bool, visible: bool) {
-        let target = (online && visible && !config.is_empty()).then_some((config, running));
+    pub fn select(&mut self, worker: &Worker, config: Option<&str>, window: Option<&str>) {
+        let target = config.map(|config| (config, window));
         if !self.invalidated
-            && self.target.as_ref().map(|(name, running)| (name.as_str(), *running)) == target
+            && self.target.as_ref().map(|target| (target.config.as_str(), target.window.as_deref())) == target
         {
             return;
         }
-        let was_live = self.target.as_ref().is_some_and(|(_, running)| *running);
-        self.target = target.map(|(name, running)| (name.to_owned(), running));
+        let was_live = self.target.as_ref().is_some_and(|target| target.window.is_none());
+        self.target = target.map(|(config, window)| Target {
+            config: config.to_owned(),
+            window: window.map(str::to_owned),
+        });
         self.reset_target();
         self.invalidated = false;
-        match target {
-            Some((name, true)) => self.request(worker, name, "live"),
-            Some((_, false)) => self.next_lookup = Some(Instant::now()),
-            None if online && was_live => self.request(worker, "", "off"),
-            None => {}
+        match &self.target {
+            Some(target) => self.request(worker, target),
+            None if was_live => worker.request(json!({"command":"preview", "mode":"off", "id":self.id})),
+            None => {},
         }
     }
 
@@ -56,16 +63,18 @@ impl Preview {
         self.next_lookup = None;
     }
 
-    fn request(&self, worker: &Worker, config: &str, mode: &str) {
-        worker.request(json!({"command":"preview", "config":config, "mode":mode, "id":self.id}));
+    fn request(&self, worker: &Worker, target: &Target) {
+        let mode = if target.window.is_some() { "candidate" } else { "live" };
+        worker.request(json!({"command":"preview", "config":target.config, "mode":mode,
+            "target":target.window, "id":self.id}));
     }
 
     pub fn receive(&mut self, event: &Value) {
-        let Some((_, running)) = self.target else { return };
+        let Some(target) = &self.target else { return };
         if self.invalidated || event["id"].as_u64() != Some(self.id) {
             return;
         }
-        if event["event"] == "response" && event["ok"] == true && running {
+        if event["event"] == "response" && event["ok"] == true && target.window.is_none() {
             return;
         }
         let data = &event["data"];
@@ -83,19 +92,16 @@ impl Preview {
             self.frame = None;
         }
         self.error = event["error"].as_str().or_else(|| data["error"].as_str()).map(str::to_owned);
-        if !running && self.window.is_none() {
-            self.next_lookup = Some(Instant::now() + WINDOW_RETRY);
-        }
     }
 
     fn refresh(&mut self, ctx: &egui::Context, worker: &Worker) {
-        let Some((name, running)) = &self.target else { return };
+        let Some(target) = &self.target else { return };
         let now = Instant::now();
         let Some(window) = &self.window else {
             if let Some(due) = self.next_lookup {
                 if now >= due {
                     self.next_lookup = None;
-                    self.request(worker, name, "idle");
+                    self.request(worker, target);
                 } else {
                     ctx.request_repaint_after(due - now);
                 }
@@ -123,7 +129,7 @@ impl Preview {
                 self.frame = None;
                 self.error = Some(error);
                 let retry = Instant::now() + WINDOW_RETRY;
-                if *running {
+                if target.window.is_none() {
                     self.next_frame = Some(retry);
                 } else {
                     self.window = None;
@@ -141,16 +147,10 @@ impl Preview {
         ctx.request_repaint_after(next.saturating_duration_since(Instant::now()));
     }
 
-    pub fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        worker: &Worker,
-        running: bool,
-        dirty: bool,
-    ) {
+    pub fn show(&mut self, ui: &mut egui::Ui, worker: &Worker) {
         self.refresh(ui.ctx(), worker);
         let width = ui.available_width();
-        let height = (width * 9.0 / 16.0).min(304.0);
+        let height = (width * 9.0 / 16.0).min((ui.available_height() * 0.44).clamp(64.0, 304.0));
         let (stage, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
         if let Some(image) = &self.frame {
             ui.painter().rect_filled(stage, 6.0, egui::Color32::from_rgb(26, 38, 52));
@@ -158,19 +158,12 @@ impl Preview {
             let scale = (width / size.x).min(height / size.y);
             let image_rect = egui::Rect::from_center_size(stage.center(), size * scale);
             egui::Image::new((image.id(), size * scale)).rounding(6.0).paint_at(ui, image_rect);
-            if let Some(window) = &self.window {
-                let title = if window.title.is_empty() { "无标题" } else { &window.title };
-                ui.add(egui::Label::new(egui::RichText::new(title).small()).truncate())
-                    .on_hover_text(format!("{title}\nHWND {:#X} · PID {}", window.hwnd, window.pid));
-            }
         } else {
             ui.painter().rect_filled(stage, 6.0, egui::Color32::from_rgb(239, 243, 247));
-            let message = self.error.as_deref().unwrap_or(if running {
-                "等待任务绑定窗口…"
-            } else if self.target.is_some() {
-                "正在查找配置的目标窗口…"
-            } else {
-                "等待运行环境连接…"
+            let message = self.error.as_deref().unwrap_or(match &self.target {
+                Some(target) if target.window.is_none() => "等待任务绑定窗口…",
+                Some(_) => "正在读取窗口画面…",
+                None => "在下方选择一个窗口预览",
             });
             let label = egui::Label::new(message).wrap().halign(egui::Align::Center);
             let mut placeholder = ui.new_child(egui::UiBuilder::new()
@@ -182,8 +175,11 @@ impl Preview {
                 response.on_hover_text(message);
             }
         }
-        if dirty && !running {
-            ui.small("预览使用已保存的配置。");
+        if let Some(window) = &self.window {
+            let title = if window.title.is_empty() { "无标题" } else { &window.title };
+            let label = format!("{title} · HWND {:#X}", window.hwnd);
+            ui.add(egui::Label::new(egui::RichText::new(&label).small()).truncate())
+                .on_hover_text(format!("{label} · PID {}", window.pid));
         }
     }
 }

@@ -302,7 +302,7 @@ def list_desktop_windows(titles=None, *, selectable=False) -> list:
     return result
 
 
-DESKTOP_TARGET_LOST = '所选桌面窗口已关闭或已更换，请在执行面板刷新窗口列表并重新选择'
+DESKTOP_TARGET_LOST = '所选桌面窗口已关闭或已更换，请在窗口绑定页刷新列表并重新选择'
 
 
 def desktop_window_identity(hwnd, pid) -> str:
@@ -382,10 +382,19 @@ def desktop_resize_selected_window(target, width=1280, height=720) -> bool:
         ShowWindow(hwnd, SW_RESTORE)
         _, hwnd = desktop_selected_window(target)
     flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW
-    _desktop_resize_window(hwnd, width, height, flags=flags, report_access_denied=True)
-    desktop_selected_window(target)
-    with dpi_awareness():
-        return _desktop_client_size(hwnd) == (width, height)
+    # 客户端可能在 SetWindowPos 返回后再次调整尺寸。连续两次测量正确才确认。
+    matched_last = False
+    for _ in range(6):
+        if not matched_last:
+            _desktop_resize_window(hwnd, width, height, flags=flags, report_access_denied=True)
+        time.sleep(0.1)
+        _, hwnd = desktop_selected_window(target)
+        with dpi_awareness():
+            matched = _desktop_client_size(hwnd) == (width, height)
+        if matched and matched_last:
+            return True
+        matched_last = matched
+    return False
 
 
 # ---------------------------------------------------------------------- 多开档案隔离
