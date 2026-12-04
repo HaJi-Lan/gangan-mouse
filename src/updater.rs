@@ -129,7 +129,7 @@ mod windows_updater {
                 ))),
             };
         }
-        // Keep the previous installation until preparation for the next update.
+        // The new app can clean up the previous installation once we write finished.
         Ok(())
     }
 

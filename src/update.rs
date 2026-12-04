@@ -4,6 +4,7 @@ use std::{fs::{self, OpenOptions}, io::Write, path::Path, process::Command};
 
 mod source;
 mod release;
+pub(crate) use release::cleanup_finished;
 use source::{Branch, GITHUB_REPOSITORY, GITEE_REPOSITORY};
 
 pub const RELEASES_URL: &str = "https://github.com/HaJi-Lan/gangan-mouse/releases";

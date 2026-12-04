@@ -71,6 +71,61 @@ pub(super) fn resolve(layout: &Layout, plan: &UpdatePlan) -> Result<Release, Str
     Ok(release)
 }
 
+fn remove_finished_transaction(transaction: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if fs::symlink_metadata(transaction)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::other("更新目录是重解析点"));
+        }
+    }
+    // The running Windows helper can keep its EXE locked briefly after writing finished.
+    match fs::remove_file(transaction.join(UPDATER)) {
+        Ok(()) => (),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    let finished = transaction.join("finished");
+    for entry in fs::read_dir(transaction)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path == finished { continue; }
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(path)?;
+        } else {
+            fs::remove_file(path)?;
+        }
+    }
+    // Keep the marker while deleting the backup so a partial cleanup can be retried.
+    fs::remove_file(&finished)?;
+    if let Err(error) = fs::remove_dir(transaction) {
+        let _ = fs::write(finished, b"");
+        return Err(error);
+    }
+    Ok(())
+}
+
+pub(crate) fn cleanup_finished(root: &Path, wait_for_updater: bool) -> Result<(), String> {
+    let Some(transaction) = update_paths::transaction(root) else { return Ok(()); };
+    let finished = transaction.join("finished");
+    if !wait_for_updater && !finished.is_file() { return Ok(()); }
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if finished.is_file() {
+            match remove_finished_transaction(&transaction) {
+                Ok(()) => return Ok(()),
+                Err(error) if Instant::now() >= deadline => return Err(error.to_string()),
+                Err(_) => (),
+            }
+        } else if Instant::now() >= deadline {
+            return Err("更新助手尚未确认更新完成".into());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
 pub(super) fn handoff(layout: &Layout, plan: &UpdatePlan, release: &Release, report: &mut Progress<'_>) -> Result<Value, String> {
     let clean = || -> Result<(), String> {
         plan.verify_local(layout)?;
@@ -86,7 +141,7 @@ pub(super) fn handoff(layout: &Layout, plan: &UpdatePlan, release: &Release, rep
         if !transaction.join("finished").is_file() {
             return Err(format!("上次更新仍在运行或需要恢复：{}", transaction.display()));
         }
-        fs::remove_dir_all(&transaction).map_err(|e| e.to_string())?;
+        remove_finished_transaction(&transaction).map_err(|e| e.to_string())?;
     }
     fs::create_dir(&transaction).map_err(|e| e.to_string())?;
     let result = (|| {

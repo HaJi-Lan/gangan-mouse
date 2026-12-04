@@ -113,6 +113,7 @@ pub enum Work {
     Request(Value),
     CheckUpdate(Sender<Result<Option<crate::update::UpdatePlan>, String>>),
     InstallUpdate(crate::update::UpdatePlan),
+    CleanupUpdate { wait_for_updater: bool },
     Quit,
 }
 pub struct Worker {
@@ -167,6 +168,11 @@ impl Worker {
                         thread::spawn(move || {
                             let _ = result.send(crate::update::check(&layout));
                         });
+                    }
+                    Work::CleanupUpdate { wait_for_updater } => {
+                        if let Err(error) = crate::update::cleanup_finished(&layout.root, wait_for_updater) {
+                            let _ = events_tx.send(json!({"event":"log","text":format!("清理旧版安装失败：{error}")}));
+                        }
                     }
                     Work::InstallUpdate(plan) => {
                         let mut report = |message: &str, percent: Option<u8>| {

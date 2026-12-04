@@ -68,6 +68,25 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn removes_the_completed_update_directory_but_preserves_a_pending_rollback() {
+    let f = Fixture::new();
+    let transaction = crate::update_paths::transaction(&f.layout.root).unwrap();
+    let backup = transaction.join("previous/GanganMouse.exe");
+    fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    fs::write(&backup, b"previous program").unwrap();
+    fs::write(transaction.join(crate::update_paths::UPDATER), b"update helper").unwrap();
+    fs::write(transaction.join("started"), b"").unwrap();
+
+    cleanup_finished(&f.layout.root, false).unwrap();
+    assert_eq!(fs::read(&backup).unwrap(), b"previous program");
+
+    fs::write(transaction.join("finished"), b"").unwrap();
+    cleanup_finished(&f.layout.root, true).unwrap();
+    assert!(!transaction.exists());
+    assert_eq!(fs::read(f.layout.root.join(crate::update_paths::APP)).unwrap(), b"installed program");
+}
+
+#[test]
 fn updates_app_bridge_and_runtime_core_preserving_user_data_and_old_git() {
     let f = Fixture::new();
     f.advance(&[("script.py", b"updated script\n"), ("bridge/worker.py", b"updated bridge\n"),

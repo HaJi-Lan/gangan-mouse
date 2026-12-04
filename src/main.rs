@@ -179,6 +179,7 @@ impl Desktop {
                         self.show_update = true;
                     }
                     self.worker.request(json!({"command":"hello"}));
+                    let _ = self.worker.tx.send(runtime::Work::CleanupUpdate { wait_for_updater: installed_release });
                 }
                 "log" => self.log(event["config"].as_str().unwrap_or("").into(), event["text"].as_str().unwrap_or("").into()),
                 "state" => {
