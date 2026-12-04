@@ -31,7 +31,7 @@ impl MouseSyncSelection {
             let can_start = editable && !running;
             let start = ui.add_enabled(can_start && targets.len() >= 2, egui::Button::new("开启鼠标同步")).clicked();
             let start_all = ui.add_enabled(can_start, egui::Button::new("一键全部同步"))
-                .on_hover_text("同步所有已恢复显示的游戏窗口。同分辨率的窗口会同步点击。")
+                .on_hover_text("同步所有已恢复显示的游戏窗口。相同客户区尺寸的窗口会同步左键点击、长按、拖动和滚轮。")
                 .clicked();
             if self.primary.is_some() && ui.add_enabled(editable, egui::Button::new("恢复任意窗口触发").small()).clicked() {
                 self.primary = None;
