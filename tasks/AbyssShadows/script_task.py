@@ -106,17 +106,12 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
             # 设置下次运行时间为本周五
             self.custom_next_run(task='AbyssShadows', custom_time=cfg.abyss_shadows_time.custom_run_time_friday, time_delta=4-today)
             raise TaskEnd
-        success = True
         # 进入狭间
         self.goto_abyss_shadows()
-        smart = cfg.abyss_shadows_combat_time.CombatTime_enable
-        first_area = AreaType.DRAGON
-        if not smart:
-            area_names, enemy_names = cfg.abyss_shadows_route.resolve()
-            area_order = tuple(getattr(AreaType, name.upper()) for name in area_names)
-            enemy_order = tuple(EmemyType[name.upper()] for name in enemy_names)
-            first_area = area_order[0]
-        if not self.select_boss(first_area):
+        area_names, enemy_names = cfg.abyss_shadows_route.resolve()
+        area_order = tuple(getattr(AreaType, name.upper()) for name in area_names)
+        enemy_order = tuple(EmemyType[name.upper()] for name in enemy_names)
+        if not self.select_boss(area_order[0]):
             logger.warning("Failed to enter abyss shadows")
             self.goto_main()
             self.set_next_run(task='AbyssShadows', finish=False, server=True, success=False)
@@ -128,122 +123,34 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
         self.wait_until_disappear(self.I_WAIT_TO_START)
         self.device.stuck_record_clear()
 
-        # 常规模式按本轮选定的顺序挑战，每个暗域最多访问一次
-        if not smart:
-            for visited in range(1, len(area_order) + 1):
-                for enemy_type in enemy_order:
-                    if not self.find_enemy(enemy_type):
-                        logger.warning(f"Failed to find {enemy_type.name} enemy")
-                logger.info(f"Current fight times: boss {self.boss_fight_count} times, general {self.general_fight_count}  times, elite {self.elite_fight_count} times")
-                if self.boss_fight_count >= 2 and self.general_fight_count >= 4 and self.elite_fight_count >= 6:
-                    break
-                if visited == len(area_order):
-                    logger.warning("All areas visited before reaching the fight targets")
-                    break
-                self.appear_then_click(self.I_ABYSS_MAP_EXIT, interval=1)
-                current_area = self.check_current_area()
-                next_index = (area_order.index(current_area) + 1) % len(area_order)
-                self.change_area(area_order[next_index])
+        for visited in range(1, len(area_order) + 1):
+            for enemy_type in enemy_order:
+                if not self.find_enemy(enemy_type):
+                    logger.warning(f"Failed to find {enemy_type.name} enemy")
+            logger.info(f"Current fight times: boss {self.boss_fight_count} times, general {self.general_fight_count}  times, elite {self.elite_fight_count} times")
+            if self.boss_fight_count >= 2 and self.general_fight_count >= 4 and self.elite_fight_count >= 6:
+                break
+            if visited == len(area_order):
+                logger.warning("All areas visited before reaching the fight targets")
+                break
+            self.appear_then_click(self.I_ABYSS_MAP_EXIT, interval=1)
+            current_area = self.check_current_area()
+            next_index = (area_order.index(current_area) + 1) % len(area_order)
+            self.change_area(area_order[next_index])
 
-        # 开启智能伤害
-        if smart:
-            while True:
-                # 1. 先攻打 1 个 BOSS
-                if self.boss_fight_count < 2:
-                    self.boss_fight_count = self.fight_and_switch(EmemyType.BOSS, 2, self.boss_fight_count,
-                                                             lambda: self.switch_area())
-
-                # 2. 攻打 2 个 GENERAL
-                if self.general_fight_count < 4:
-                    self.general_fight_count = self.fight_and_switch(EmemyType.GENERAL, 4, self.general_fight_count,
-                                                                lambda: self.switch_area())
-
-                # 3. 攻打 3 个 ELITE
-                if self.elite_fight_count < 6:
-                    self.elite_fight_count = self.fight_and_switch(EmemyType.ELITE, 6, self.elite_fight_count,
-                                                              lambda: self.switch_area())
-
-                # 检查是否已完成所有任务
-                print(f"Current fight times: boss {self.boss_fight_count} times, general {self.general_fight_count} times, elite {self.elite_fight_count} times")
-                if self.boss_fight_count >= 2 and self.general_fight_count >= 4 and self.elite_fight_count >= 6:
-                    logger.info("All fights completed")
-                    success = True
-                    break
-                else:
-                    #没打满我也没办法就最后一张图，看看有没有剩余的吧没有也不想跑了
-                    find_list = [EmemyType.BOSS, EmemyType.GENERAL, EmemyType.ELITE]
-                    for enemy_type in find_list:
-                        # 寻找敌人并开始战斗,
-                        if not self.find_enemy(enemy_type):
-                            logger.warning(f"Failed to find {enemy_type.name} enemy, exit")
-                            break
-                    logger.info(f"Current fight times: boss {self.boss_fight_count} times, general {self.general_fight_count}  times, elite {self.elite_fight_count} times")
-                    logger.warning("All enemy types have been defeated, but not enough emeny to fight, exit")
-                    success = True
-                    break
-
-        # 保持好习惯，一个任务结束了就返回到庭院，方便下一任务的开始
         self.goto_main()
 
         # 设置下次运行时间
-        if success:
-            print("我要重新设置时间了")
-            if today == 4:
-                # 周五推迟到周六
-                logger.info(f"The next abyss shadows day is Saturday")
-                self.custom_next_run(task='AbyssShadows', custom_time=cfg.abyss_shadows_time.custom_run_time_saturday, time_delta=1)
-            elif today == 5:
-                # 周六推迟到周日
-                logger.info(f"The next abyss shadows day is Sunday")
-                self.custom_next_run(task='AbyssShadows', custom_time=cfg.abyss_shadows_time.custom_run_time_sunday, time_delta=1)
-            elif today == 6:
-                # 周日推迟到下周五
-                logger.info(f"The next abyss shadows day is Friday")
-                self.custom_next_run(task='AbyssShadows', custom_time=cfg.abyss_shadows_time.custom_run_time_friday, time_delta=5)
-        else:
-            self.set_next_run(task='AbyssShadows', finish=True, server=True, success=False)
+        if today == 4:
+            logger.info("The next abyss shadows day is Saturday")
+            self.custom_next_run(task='AbyssShadows', custom_time=cfg.abyss_shadows_time.custom_run_time_saturday, time_delta=1)
+        elif today == 5:
+            logger.info("The next abyss shadows day is Sunday")
+            self.custom_next_run(task='AbyssShadows', custom_time=cfg.abyss_shadows_time.custom_run_time_sunday, time_delta=1)
+        elif today == 6:
+            logger.info("The next abyss shadows day is Friday")
+            self.custom_next_run(task='AbyssShadows', custom_time=cfg.abyss_shadows_time.custom_run_time_friday, time_delta=5)
         raise TaskEnd
-
-
-
-    #攻击并进行区域切换
-    def fight_and_switch(self, enemy_type, required_count, fight_count, next_area_func):
-        while fight_count < required_count: # 0-2
-            if not self.find_enemy(enemy_type):
-                logger.warning(f"Failed to find {enemy_type.name} enemy, exit")
-                return fight_count
-            else:
-                if enemy_type == EmemyType.BOSS:
-                    fight_count += 1
-                elif enemy_type == EmemyType.GENERAL:
-                    fight_count += 2
-                elif enemy_type == EmemyType.ELITE:
-                    fight_count += 3
-            logger.info(
-                f"Current fight times: boss {self.boss_fight_count} times, general {self.general_fight_count} times, elite {self.elite_fight_count} times")
-
-            # 完成攻打后切换区域
-            current_area = self.check_current_area()
-            if fight_count < required_count and current_area != AreaType.LEOPARD:
-                next_area_func()
-        return fight_count
-
-    def switch_area(self):
-        #确保没有战报页面
-        self.appear_then_click(self.I_ABYSS_MAP_EXIT, interval=1)
-        current_area = self.check_current_area()
-        logger.info(f"Current area is {current_area}, switch to next area")
-        if current_area == AreaType.DRAGON:
-            self.change_area(AreaType.PEACOCK)
-        elif current_area == AreaType.PEACOCK:
-            self.change_area(AreaType.FOX)
-        elif current_area == AreaType.FOX:
-            self.change_area(AreaType.LEOPARD)
-        else:
-            logger.warning("All areas have been completed, exit")
-            raise StopIteration  # 退出循环
-
-
 
     def check_current_area(self) -> AreaType:
         ''' 获取当前区域

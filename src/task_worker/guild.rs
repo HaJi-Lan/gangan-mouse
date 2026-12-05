@@ -25,7 +25,6 @@ pub(super) enum Step {
     SelectAbyss { area: Area },
     WaitAbyss,
     FindEnemy { kind: Enemy },
-    FightAndSwitch { kind: Enemy, limit: u32 },
     FightCounts,
     CurrentArea,
     ChangeArea { area: Area },
@@ -197,7 +196,6 @@ fn toppa<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
 #[derive(Deserialize)]
 struct AbyssSettings {
     soul: SoulSettings,
-    smart: bool,
     weekday: u8,
     route: Option<AbyssRoute>,
 }
@@ -217,8 +215,6 @@ impl Default for AbyssRoute {
     }
 }
 
-const ENEMIES: [(Enemy, u32); 3] = [(Enemy::Boss, 2), (Enemy::General, 4), (Enemy::Elite, 6)];
-
 fn abyss<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     let settings: AbyssSettings = io.call(Action::Settings)?;
     io.switch_soul(settings.soul, true)?;
@@ -227,8 +223,7 @@ fn abyss<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     }
     step::<(), _, _>(io, Step::EnterAbyss)?;
     let route = settings.route.unwrap_or_default();
-    let first_area = if settings.smart { Area::Dragon } else { route.areas[0] };
-    if !step::<bool, _, _>(io, Step::SelectAbyss { area: first_area })? {
+    if !step::<bool, _, _>(io, Step::SelectAbyss { area: route.areas[0] })? {
         step::<(), _, _>(io, Step::ReturnHome)?;
         return schedule(io, false, false);
     }
@@ -236,49 +231,25 @@ fn abyss<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     step::<(), _, _>(io, Step::WaitAbyss)?;
     mark(io, None, true)?;
 
-    if !settings.smart {
-        for visited in 1..=route.areas.len() {
-            for kind in route.enemies {
-                step::<bool, _, _>(io, Step::FindEnemy { kind })?;
-            }
-            if abyss_complete(step(io, Step::FightCounts)?) || visited == route.areas.len() {
-                break;
-            }
-            io.appear_click("I_ABYSS_MAP_EXIT", Some(1.0))?;
-            let area: Option<Area> = step(io, Step::CurrentArea)?;
-            let Some(index) = route.areas.iter().position(|&candidate| Some(candidate) == area) else {
-                break;
-            };
-            let next = route.areas[(index + 1) % route.areas.len()];
-            step::<(), _, _>(io, Step::ChangeArea { area: next })?;
+    for visited in 1..=route.areas.len() {
+        for kind in route.enemies {
+            step::<bool, _, _>(io, Step::FindEnemy { kind })?;
         }
-    } else {
-        let counts: [u32; 3] = step(io, Step::FightCounts)?;
-        for ((kind, limit), count) in ENEMIES.into_iter().zip(counts) {
-            if count < limit {
-                step::<(), _, _>(io, Step::FightAndSwitch { kind, limit })?;
-            }
+        let [boss, general, elite]: [u32; 3] = step(io, Step::FightCounts)?;
+        if (boss >= 2 && general >= 4 && elite >= 6) || visited == route.areas.len() {
+            break;
         }
-        if !abyss_complete(step(io, Step::FightCounts)?) {
-            find_enemies(io)?;
-        }
+        io.appear_click("I_ABYSS_MAP_EXIT", Some(1.0))?;
+        let area: Option<Area> = step(io, Step::CurrentArea)?;
+        let Some(index) = route.areas.iter().position(|&candidate| Some(candidate) == area) else {
+            break;
+        };
+        let next = route.areas[(index + 1) % route.areas.len()];
+        step::<(), _, _>(io, Step::ChangeArea { area: next })?;
     }
     step::<(), _, _>(io, Step::ReturnHome)?;
     let (weekday, days) = if settings.weekday == 6 { (4, 5) } else { (settings.weekday + 1, 1) };
     step(io, Step::PlanAbyss { weekday, days })
-}
-
-fn abyss_complete(counts: [u32; 3]) -> bool {
-    ENEMIES.into_iter().zip(counts).all(|((_, limit), count)| count >= limit)
-}
-
-fn find_enemies<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
-    for (kind, _) in ENEMIES {
-        if !step::<bool, _, _>(io, Step::FindEnemy { kind })? {
-            break;
-        }
-    }
-    Ok(())
 }
 
 fn retreat<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {

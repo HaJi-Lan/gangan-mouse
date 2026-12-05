@@ -59,7 +59,7 @@ class AbyssShadowsTime(ConfigBase):
 
 class AbyssShadowsCombatTime(BaseModel):
     # 设置战斗时间
-    CombatTime_enable: bool = Field(default=False, description="开启智能伤害")
+    CombatTime_enable: bool = Field(default=False, description="开启后按敌人类型设置的时长等待战斗")
     boss_combat_time: int = Field(default=60, description="以秒为单位设置首领战斗时间，请合理设置")
     general_combat_time: int = Field(default=60, description="以秒为单位设置副将战斗时间，请合理设置")
     elite_combat_time: int = Field(default=60, description="以秒为单位设置精英战斗时间，请合理设置")

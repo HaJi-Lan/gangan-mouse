@@ -346,27 +346,29 @@ try:
     assert task._native_rule('I_REALM_RAID') is task._native_module.RealmRaidAssets.I_REALM_RAID
     task.plan_tomorrow_ryoutoppa.assert_called_once()
 
-    soul = model.abyss_shadows.switch_soul_config.model_dump()
-    for smart, first_area in [(False, 'LEOPARD'), (True, 'DRAGON')]:
-        task = task_for('AbyssShadows')
-        task._native_settings = Mock(return_value=dict(soul=soul, smart=smart, weekday=4))
-        task.goto_abyss_shadows = Mock()
-        task.select_boss = Mock(return_value=False)
-        task.goto_main = Mock()
+    task = task_for('AbyssShadows')
+    task.goto_abyss_shadows = Mock()
+    task.select_boss = Mock(return_value=False)
+    task.goto_main = Mock()
+    with patch('native_guild.datetime') as clock:
+        clock.now.return_value = datetime(2026, 12, 4)
         run(task)
-        task.select_boss.assert_called_once_with(getattr(task._native_module.AreaType, first_area))
-        task.goto_main.assert_called_once()
-        task.set_next_run.assert_called_once_with(task='AbyssShadows', success=False, finish=False)
+    task.select_boss.assert_called_once_with(task._native_module.AreaType.LEOPARD)
+    task.goto_main.assert_called_once()
+    task.set_next_run.assert_called_once_with(task='AbyssShadows', success=False, finish=False)
 
     route = model.abyss_shadows.abyss_shadows_route
-    for entry, order, first_area, visited, enemy_order in (
-        ('leopard', 'elite_general_boss', 'LEOPARD', ('LEOPARD', 'FOX', 'PEACOCK', 'DRAGON'),
+    for timed, entry, order, first_area, visited, enemy_order in (
+        (False, 'leopard', 'elite_general_boss', 'LEOPARD', ('LEOPARD', 'FOX', 'PEACOCK', 'DRAGON'),
          ('ELITE', 'GENERAL', 'BOSS')),
-        ('fox', 'boss_elite_general', 'FOX', ('FOX', 'PEACOCK', 'DRAGON', 'LEOPARD'),
+        (True, 'leopard', 'elite_general_boss', 'LEOPARD', ('LEOPARD', 'FOX', 'PEACOCK', 'DRAGON'),
+         ('ELITE', 'GENERAL', 'BOSS')),
+        (False, 'fox', 'boss_elite_general', 'FOX', ('FOX', 'PEACOCK', 'DRAGON', 'LEOPARD'),
          ('BOSS', 'ELITE', 'GENERAL')),
-        ('random', 'random', 'DRAGON', ('PEACOCK', 'DRAGON', 'LEOPARD', 'FOX'),
+        (True, 'random', 'random', 'DRAGON', ('PEACOCK', 'DRAGON', 'LEOPARD', 'FOX'),
          ('GENERAL', 'BOSS', 'ELITE')),
     ):
+        model.abyss_shadows.abyss_shadows_combat_time.CombatTime_enable = timed
         route.entry_area = entry
         route.challenge_order = order
         task = task_for('AbyssShadows')

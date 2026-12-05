@@ -21,13 +21,12 @@ class GuildTask(NativeTask):
                         areas=len(self._native_module.area_map))
         if command == 'AbyssShadows':
             config = self.config.abyss_shadows
-            smart = config.abyss_shadows_combat_time.CombatTime_enable
             weekday = datetime.now().weekday()
             route = None
-            if not smart and weekday >= 4:
+            if weekday >= 4:
                 areas, enemies = config.abyss_shadows_route.resolve()
                 route = dict(areas=areas, enemies=enemies)
-            return dict(soul=config.switch_soul_config.model_dump(), smart=smart, weekday=weekday, route=route)
+            return dict(soul=config.switch_soul_config.model_dump(), weekday=weekday, route=route)
         if command == 'DemonRetreat':
             return self.config.demon_retreat.switch_soul_config.model_dump(), datetime.now().weekday()
         if command == 'Dokan':
@@ -75,7 +74,7 @@ class GuildTask(NativeTask):
             return bool(self.has_ticket())
         elif op == 'attack_area':
             return bool(self.attack_area(step['index']))
-        elif op in ('select_abyss', 'change_area', 'current_area', 'find_enemy', 'fight_and_switch',
+        elif op in ('select_abyss', 'change_area', 'current_area', 'find_enemy',
                     'fight_counts', 'wait_abyss', 'plan_abyss'):
             return self._native_abyss(step)
         elif op == 'enter_retreat':
@@ -105,14 +104,8 @@ class GuildTask(NativeTask):
             current = self.check_current_area()
             return next((name.lower() for name in ('DRAGON', 'PEACOCK', 'FOX', 'LEOPARD')
                          if current is getattr(module.AreaType, name)), None)
-        elif op in ('find_enemy', 'fight_and_switch'):
-            kind = step['kind']
-            enemy = getattr(module.EmemyType, kind.upper())
-            if op == 'find_enemy':
-                return bool(self.find_enemy(enemy))
-            attr = f'{kind}_fight_count'
-            count = self.fight_and_switch(enemy, step['limit'], getattr(self, attr), self.switch_area)
-            setattr(self, attr, count)
+        elif op == 'find_enemy':
+            return bool(self.find_enemy(module.EmemyType[step['kind'].upper()]))
         elif op == 'fight_counts':
             return self.boss_fight_count, self.general_fight_count, self.elite_fight_count
         elif op == 'wait_abyss':
