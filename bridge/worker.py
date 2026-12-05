@@ -126,10 +126,6 @@ class Runtime:
         name = request.get('config', '')
         if self.mouse_sync_active and command in ('start', 'set', 'select_desktop_window', 'create', 'copy', 'rename', 'delete'):
             raise ValueError('请先关闭鼠标同步，再使用脚本任务或修改配置')
-        capture_backend = request.get('capture_backend')
-        if (command in ('start', 'select_desktop_window') and capture_backend is not None
-                and capture_backend not in ('gdi', 'auto', 'wgc')):
-            raise ValueError('无效的脚本截图模式')
         if command == 'mouse_sync_begin':
             if self.processes:
                 raise ValueError('请先停止所有正在运行的配置')
@@ -216,7 +212,7 @@ class Runtime:
                 raise ValueError('请先启用并保存桌面版设置')
             if command == 'desktop_windows':
                 return dict(config=name, windows=self.desktop_windows(config))
-            return self.select_desktop_window(name, config, request.get('target'), capture_backend)
+            return self.select_desktop_window(name, config, request.get('target'))
         if command == 'export_logs':
             self.check_name(name)
             from diagnostics import export_logs
@@ -329,7 +325,7 @@ class Runtime:
             source.unlink()
             return dict(configs=remaining, deleted=name)
         if command == 'start':
-            return self.start(name, self.config(name), capture_backend)
+            return self.start(name, self.config(name))
         if command == 'stop':
             self.stop(name)
             return True
@@ -395,7 +391,7 @@ class Runtime:
                                     fixed_position=target in pinned_targets))
         return windows
 
-    def select_desktop_window(self, name, config, target, capture_backend=None):
+    def select_desktop_window(self, name, config, target):
         if not isinstance(target, str):
             raise ValueError('请选择桌面窗口')
         size_ready = None
@@ -421,12 +417,12 @@ class Runtime:
         config.save()
         if running:
             try:
-                self.start(name, config, capture_backend)
+                self.start(name, config)
             except (OSError, RuntimeError, ValueError) as exc:
                 raise RuntimeError(f'已保存窗口选择，配置启动失败：{exc}') from exc
         return dict(config=name, window_target=target, restarted=running, size_ready=size_ready)
 
-    def start(self, name, config, capture_backend=None):
+    def start(self, name, config):
         if name in self.processes:
             raise ValueError('该配置已在运行')
         desktop = config.script.desktop
@@ -447,12 +443,11 @@ class Runtime:
             from module.ocr.rpc import ensure_ocr_server_started
             if not ensure_ocr_server_started():
                 raise RuntimeError('OCR 服务未就绪，请检查日志')
-        env = None if capture_backend is None else dict(os.environ, GANGAN_CAPTURE_BACKEND=capture_backend)
         process = subprocess.Popen([sys.executable, '-u', str(Path(__file__).resolve()),
                                     '--root', self.root, f'--task={name}'],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, encoding='utf-8',
-                                   errors='replace', env=env,
+                                   errors='replace',
                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         events = queue.Queue()
 

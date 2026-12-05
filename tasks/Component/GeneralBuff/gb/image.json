@@ -9,6 +9,15 @@
     "description": "庭院左上角的加成"
   },
   {
+    "itemName": "buff_exploration",
+    "imageName": "gb_buff_exploration.png",
+    "roiFront": "405,29,35,38",
+    "roiBack": "386,12,74,70",
+    "method": "Masked template matching",
+    "threshold": 0.8,
+    "description": "探索地图顶部的加成入口"
+  },
+  {
     "itemName": "awake",
     "imageName": "gb_awake.png",
     "roiFront": "381,130,35,45",

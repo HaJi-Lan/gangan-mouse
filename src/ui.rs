@@ -387,8 +387,7 @@ impl Desktop {
         else if let Some(config) = self.editor.take_start() {
             self.pending_action = Some("start".into());
             self.message = "正在启动配置…".into();
-            self.worker.request(json!({"command":"start","config":config,
-                "capture_backend":self.app_settings.capture_backend.as_str()}));
+            self.worker.request(json!({"command":"start","config":config}));
         }
     }
     fn save(&mut self, start: bool) {
@@ -699,8 +698,7 @@ impl Desktop {
             self.error = None;
             self.message = if unbind { "正在解除窗口绑定…" } else { "正在调整桌面窗口尺寸…" }.into();
             self.pending_action = Some("select_desktop_window".into());
-            self.worker.request(json!({"command":"select_desktop_window","config":self.selected,"target":next_target,
-                "capture_backend":self.app_settings.capture_backend.as_str()}));
+            self.worker.request(json!({"command":"select_desktop_window","config":self.selected,"target":next_target}));
         } else if refresh {
             self.preview.reset_target();
             self.action("desktop_windows");
@@ -954,9 +952,6 @@ impl eframe::App for Desktop {
                 ui.add(egui::Image::new((self.icon.id(), egui::vec2(28.0, 28.0))));
                 ui.label(RichText::new("肝肝鼠").size(18.0).strong());
                 ui.separator();
-                if ui.button("截图模式").clicked() {
-                    self.capture_backend_draft = Some(self.app_settings.capture_backend);
-                }
                 if ui.add_enabled(!self.show_update && !self.updating && !self.restart_required,
                     egui::Button::new("检查更新")).clicked() {
                     self.show_update = true;
@@ -1031,39 +1026,6 @@ impl eframe::App for Desktop {
             }
         });
         self.show_config_name_dialog(ctx);
-        if let Some(mut backend) = self.capture_backend_draft {
-            use crate::app_settings::{AppSettings, CaptureBackend};
-            let mut open = true;
-            let mut close = false;
-            egui::Window::new("截图模式").open(&mut open).collapsible(false).resizable(false)
-                .default_width(400.0).show(ctx, |ui| {
-                ui.radio_value(&mut backend, CaptureBackend::Gdi, "GDI（默认）");
-                ui.add(egui::Label::new("直接使用 Rust GDI 获取游戏窗口画面。").wrap());
-                ui.radio_value(&mut backend, CaptureBackend::Auto, "自动（WGC 优先）");
-                ui.add(egui::Label::new("优先使用 Windows 图形捕获（WGC）。系统不支持 WGC 或暂时取不到画面时，自动回退到 GDI。").wrap());
-                if backend == CaptureBackend::Wgc {
-                    ui.small("当前通过环境变量启用了仅 WGC 模式。");
-                }
-                ui.add_space(6.0);
-                ui.add(egui::Label::new("保存后对所有配置下次启动时生效。运行预览继续使用 GDI。").wrap());
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(backend != CaptureBackend::Wgc, egui::Button::new("保存")).clicked() {
-                        let settings = AppSettings { capture_backend: backend };
-                        match settings.save(&self.update_root) {
-                            Ok(()) => {
-                                self.app_settings = settings;
-                                self.error = None;
-                                self.message = "截图模式已保存，下次启动配置时生效".into();
-                                close = true;
-                            }
-                            Err(error) => self.error = Some(error),
-                        }
-                    }
-                    if ui.button("取消").clicked() { close = true; }
-                });
-            });
-            self.capture_backend_draft = (open && !close).then_some(backend);
-        }
         if self.show_update {
             self.update_dialog(ctx);
         }

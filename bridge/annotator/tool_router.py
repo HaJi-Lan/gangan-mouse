@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from module.logger import logger
-from .tool import AnnotatorError, annotator_manager
+from .tool import EMULATOR_CAPTURE_FPS, AnnotatorError, annotator_manager
 
 tool_app = APIRouter(
     prefix="/tool",
@@ -20,7 +20,6 @@ tool_app = APIRouter(
 class EmulatorStartBody(BaseModel):
     session_id: str
     config_name: str
-    frame_rate: int = 2
 
 
 class SessionBody(BaseModel):
@@ -282,7 +281,7 @@ async def annotator_rule_image_delete(data: RuleImageDeleteBody):
 @tool_app.post('/annotator/api/emulator/start')
 async def annotator_start_emulator(data: EmulatorStartBody):
     try:
-        status = annotator_manager.start_emulator(data.session_id, data.config_name, data.frame_rate)
+        status = annotator_manager.start_emulator(data.session_id, data.config_name)
         return {"code": "ok", "emulator": status}
     except AnnotatorError as e:
         _raise_annotator_error(e)
@@ -373,7 +372,7 @@ async def annotator_frame_ws(websocket: WebSocket, session_id: str):
         last_frame = None
         while True:
             frame = annotator_manager.latest_emulator_frame(session_id)
-            if frame and frame != last_frame:
+            if frame is not None and frame is not last_frame:
                 await websocket.send_bytes(frame)
                 last_frame = frame
 
@@ -390,7 +389,8 @@ async def annotator_frame_ws(websocket: WebSocket, session_id: str):
                 break
 
             try:
-                message = await asyncio.wait_for(websocket.receive(), timeout=0.1)
+                # Check more often than capture runs so timer jitter does not skip frames.
+                message = await asyncio.wait_for(websocket.receive(), timeout=0.25 / EMULATOR_CAPTURE_FPS)
                 if message["type"] == "websocket.disconnect":
                     break
             except asyncio.TimeoutError:

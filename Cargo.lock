@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "gangan-mouse"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "eframe",
  "libloading",
@@ -905,7 +905,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tract-onnx",
- "windows",
  "windows-sys 0.59.0",
  "wry",
 ]

@@ -11,9 +11,9 @@
   {
     "itemName": "act_list_expand",
     "imageName": "additional_act_list_expand.png",
-    "roiFront": "1186,141,40,41",
+    "roiFront": "1177,135,55,59",
     "roiBack": "1162,110,92,103",
-    "method": "Template matching",
+    "method": "Masked template matching",
     "threshold": 0.8,
     "description": "庭院进入活动标志"
   }

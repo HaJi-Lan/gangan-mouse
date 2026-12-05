@@ -111,8 +111,8 @@ class NativeClient:
                 self.frame_mapping.close()
                 self.frame_mapping = None
 
-    def capture(self, hwnd, width, height, backend='gdi', pid=None):
-        fields = dict(hwnd=hwnd, width=width, height=height, client=True, backend=backend)
+    def capture(self, hwnd, width, height, pid=None):
+        fields = dict(hwnd=hwnd, width=width, height=height, client=True)
         if pid is not None:
             fields['pid'] = pid
         size = width * height * 3
@@ -211,10 +211,9 @@ def install_native_backend():
             raise RequestHumanTakeover('Desktop client window is minimized, screenshot unavailable')
         hwnd = window.screenshot_handle_num
         pid = window.desktop_pid()
-        backend = os.environ.get('GANGAN_CAPTURE_BACKEND', 'gdi')
         for attempt in range(2):
             try:
-                _, data = client.capture(hwnd, width, height, backend=backend, pid=pid)
+                _, data = client.capture(hwnd, width, height, pid=pid)
                 image = np.frombuffer(data, np.uint8).reshape(height, width, 3)
                 break
             except RuntimeError as error:

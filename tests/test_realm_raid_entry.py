@@ -11,9 +11,12 @@ from collections import deque
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tasks.RealmRaid.script_task import ScriptTask
+from tasks.Component.GeneralBattle.battle_wait import battle_wait_strategy
 from tasks.Component.GeneralBattle.general_battle import GeneralBattle
+from module.base.timer import Timer
+from module.device.device import Device
 from module.device.handle import Handle
-from module.exception import RequestHumanTakeover, TaskEnd
+from module.exception import GameStuckError, RequestHumanTakeover, TaskEnd
 
 
 class RaidEntryTests(unittest.TestCase):
@@ -146,6 +149,21 @@ class RaidBattleRecognitionTests(unittest.TestCase):
             modified[:80,x1:x2] = 0
             self.assertFalse(self.task(modified).is_in_real_battle(False))
 
+    def test_timeout_frame_without_battle_info_can_enter_battle_wait(self):
+        hud = cv2.imread(str(ROOT / 'tests/fixtures/realm-raid/in-battle-default-hud.png'))
+        self.assertIsNotNone(hud)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[:hud.shape[0], :hud.shape[1]] = cv2.cvtColor(hud, cv2.COLOR_BGR2RGB)
+        task = self.task(frame)
+        self.assertFalse(GeneralBattle.is_in_real_battle(task, False))
+        self.assertTrue(task.battle_before(None, NS(lock_team_enable=True)))
+        for x1, x2 in ((0, 60), (80, 130)):
+            modified = frame.copy()
+            modified[:70, x1:x2] = 0
+            self.assertFalse(self.task(modified).is_in_real_battle(False))
+        with patch.object(task, 'is_in_prepare', return_value=True):
+            self.assertFalse(task.is_in_real_battle(False))
+
     def test_preparation_and_settlement_cannot_enable_fallback(self):
         task = self.task(self.battle_frame())
         with patch.object(task, 'is_in_prepare', return_value=True):
@@ -171,6 +189,44 @@ class RaidBattleRecognitionTests(unittest.TestCase):
         self.assertIs(Orochi.is_in_real_battle,GeneralBattle.is_in_real_battle)
 
 
+class RaidLongBattleTests(unittest.TestCase):
+    def run_battle(self, moving):
+        task = ScriptTask.__new__(ScriptTask)
+        device = object.__new__(Device)
+        device.app_is_running = Mock(return_value=True)
+        device.click_record = deque()
+        task.device = device
+        task.is_in_real_battle = Mock(return_value=True)
+        task.appear = Mock(side_effect=lambda rule, **kwargs: rule is task.I_FALSE and now >= 1360)
+        task.appear_then_click = Mock(return_value=False)
+        task.ui_click_until_disappear = Mock()
+        now = 1000
+
+        def screenshot():
+            nonlocal now
+            now += 1
+            device.stuck_record_check()
+            value = (now // 15 % 2) * 50 if moving else 0
+            device.image = np.full((720, 1280, 3), value, dtype=np.uint8)
+
+        task.screenshot = screenshot
+        with patch('time.monotonic', side_effect=lambda: now), patch('time.time', side_effect=lambda: now):
+            device.stuck_timer = Timer(60, count=60)
+            device.stuck_timer_long = Timer(300, count=300)
+            device.stuck_record_clear()
+            with battle_wait_strategy():
+                self.assertFalse(task.battle_wait())
+        task.ui_click_until_disappear.assert_called_once_with(task.I_FALSE)
+        self.assertEqual(now, 1361)
+
+    def test_moving_battle_waits_over_five_minutes_for_real_result(self):
+        self.run_battle(moving=True)
+
+    def test_frozen_battle_still_triggers_stuck_detection(self):
+        with self.assertRaises(GameStuckError):
+            self.run_battle(moving=False)
+
+
 class RaidRetreatTests(unittest.TestCase):
     def task(self, scenes):
         task = object.__new__(ScriptTask)
@@ -183,7 +239,7 @@ class RaidRetreatTests(unittest.TestCase):
         task.screenshot = Mock(side_effect=screenshot)
         mapping = {'exit': task.I_EXIT, 'confirm': task.I_UI_CONFIRM, 'loss': task.I_FALSE,
                    'win': task.I_WIN, 'reward': task.I_REWARD_GOLD, 'list': task.I_RR_PERSON}
-        task.appear = Mock(side_effect=lambda rule: rule is mapping.get(self.scene))
+        task.appear = Mock(side_effect=lambda rule, **kwargs: rule is mapping.get(self.scene))
         task.appear_then_click = Mock(side_effect=lambda rule, **kwargs: task.appear(rule))
         task.click = Mock()
         task.device = NS(save_screenshot=Mock(), click_record_clear=Mock())
@@ -214,7 +270,7 @@ class RaidRetreatTests(unittest.TestCase):
         frame=cv2.cvtColor(frame,cv2.COLOR_BGR2RGB)
         task=self.task(['actual_battle','confirm','loss','list'])
         actual=task.appear.side_effect
-        task.appear.side_effect=lambda rule: rule.match(frame) if self.scene=='actual_battle' else actual(rule)
+        task.appear.side_effect=lambda rule, **kwargs: rule.match(frame, **kwargs) if self.scene=='actual_battle' else actual(rule)
         self.assertTrue(self.run_retreat(task))
         back=task.raid_battle_markers[1]
         self.assertTrue(any(c.args[0] is back for c in task.appear_then_click.call_args_list))
@@ -226,7 +282,7 @@ class RaidRetreatTests(unittest.TestCase):
         image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)  # Device screenshot contract.
         task = self.task(['actual_reward', 'list'])
         original = task.appear.side_effect
-        task.appear.side_effect = lambda rule: rule.match(image) if self.scene == 'actual_reward' else original(rule)
+        task.appear.side_effect = lambda rule, **kwargs: rule.match(image, **kwargs) if self.scene == 'actual_reward' else original(rule)
         self.assertFalse(self.run_retreat(task))
         task.click.assert_called_once_with(task.C_REWARD_2, interval=2)
         self.assertEqual(task.current_count, 0)
@@ -296,7 +352,7 @@ class RaidRetreatTests(unittest.TestCase):
         image=cv2.cvtColor(cv2.imread(str(ROOT/'tests/fixtures/realm-raid/failed-result.png')),cv2.COLOR_BGR2RGB)
         task=self.task(['actual_failure','list'])
         original=task.appear.side_effect
-        task.appear.side_effect=lambda rule:rule.match(image) if self.scene=='actual_failure' else original(rule)
+        task.appear.side_effect=lambda rule, **kwargs: rule.match(image, **kwargs) if self.scene=='actual_failure' else original(rule)
         task.config=NS(realm_raid=NS(switch_soul_config=NS(enable=False,enable_switch_by_name=False)))
         class NavigationReached(Exception): pass
         def navigate(*args):
@@ -313,7 +369,7 @@ class RaidRetreatTests(unittest.TestCase):
         image=cv2.cvtColor(cv2.imread(str(ROOT/'tests/fixtures/realm-raid/retreat-confirm.png')),cv2.COLOR_BGR2RGB)
         task=self.task(['exit','actual_confirm','actual_confirm','loss','list'])
         original=task.appear.side_effect
-        task.appear.side_effect=lambda rule:rule.match(image) if self.scene=='actual_confirm' else original(rule)
+        task.appear.side_effect=lambda rule, **kwargs: rule.match(image, **kwargs) if self.scene=='actual_confirm' else original(rule)
         self.assertTrue(self.run_retreat(task))
         exit_clicks=[c for c in task.appear_then_click.call_args_list if c.args[0] is task.I_EXIT]
         self.assertEqual(len(exit_clicks),1)

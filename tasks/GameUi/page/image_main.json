@@ -20,27 +20,27 @@
   {
     "itemName": "main_goto_exploration",
     "imageName": "page_main_goto_exploration.png",
-    "roiFront": "493,116,45,75",
+    "roiFront": "654,111,44,84",
     "roiBack": "243,100,933,211",
-    "method": "Template matching",
+    "method": "Masked template matching",
     "threshold": 0.8,
     "description": "庭院探索标志"
   },
   {
     "itemName": "main_goto_town",
     "imageName": "page_main_goto_town.png",
-    "roiFront": "706,249,61,57",
+    "roiFront": "723,262,29,29",
     "roiBack": "200,120,951,298",
-    "method": "Template matching",
+    "method": "Masked template matching",
     "threshold": 0.6,
     "description": "庭院町中标志"
   },
   {
     "itemName": "main_goto_shikigami_records",
     "imageName": "page_main_goto_shikigami_records.png",
-    "roiFront": "1080,590,56,64",
+    "roiFront": "1090,607,67,71",
     "roiBack": "1080,590,120,100",
-    "method": "Template matching",
+    "method": "Masked template matching",
     "threshold": 0.7,
     "description": "庭院前往式神录"
   },
@@ -56,27 +56,27 @@
   {
     "itemName": "main_goto_friends",
     "imageName": "page_main_goto_friends.png",
-    "roiFront": "845,590,55,55",
+    "roiFront": "877,610,62,68",
     "roiBack": "845,590,120,100",
-    "method": "Template matching",
+    "method": "Masked template matching",
     "threshold": 0.7,
     "description": "庭院前往好友"
   },
   {
     "itemName": "main_goto_daily",
     "imageName": "page_main_goto_daily.png",
-    "roiFront": "790,618,49,40",
+    "roiFront": "764,614,68,64",
     "roiBack": "735,590,120,100",
-    "method": "Template matching",
+    "method": "Masked template matching",
     "threshold": 0.7,
     "description": "进入花合战"
   },
   {
     "itemName": "main_goto_mall",
     "imageName": "page_main_goto_mall.png",
-    "roiFront": "664,661,40,18",
-    "roiBack": "601,613,163,78",
-    "method": "Template matching",
+    "roiFront": "648,609,65,68",
+    "roiBack": "601,606,163,85",
+    "method": "Masked template matching",
     "threshold": 0.7,
     "description": "庭院前往商店"
   },
@@ -101,9 +101,9 @@
   {
     "itemName": "main_goto_collection",
     "imageName": "page_main_goto_collection.png",
-    "roiFront": "70,590,36,41",
+    "roiFront": "89,604,55,75",
     "roiBack": "70,590,120,100",
-    "method": "Template matching",
+    "method": "Masked template matching",
     "threshold": 0.7,
     "description": "庭院前往图鉴"
   },
@@ -227,9 +227,9 @@
   {
     "itemName": "main_goto_summon",
     "imageName": "page_main_goto_summon.png",
-    "roiFront": "1073,174,57,65",
+    "roiFront": "1079,170,35,66",
     "roiBack": "571,153,586,124",
-    "method": "Template matching",
+    "method": "Masked template matching",
     "threshold": 0.7,
     "description": "庭院召唤标志"
   },

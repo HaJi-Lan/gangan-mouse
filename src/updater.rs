@@ -67,7 +67,7 @@ mod windows_updater {
                 copy_data(&entry.path(), &staged.join("config").join(entry.file_name()))?;
             }
         }
-        for name in ["log", "screenshots", "data", "runtime/app-settings.json",
+        for name in ["log", "screenshots", "data",
             "runtime/update-history.jsonl", "runtime/update-source.json", "runtime/diagnostics"] {
             copy_data(&root.join(name), &staged.join(name))?;
         }

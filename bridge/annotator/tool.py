@@ -47,6 +47,7 @@ ALLOWED_SWIPE_MODE = set(field_options("swipe", "mode"))
 
 SESSION_IDLE_TIMEOUT_SECONDS = 10 * 60
 SESSION_SWEEP_INTERVAL_SECONDS = 30
+EMULATOR_CAPTURE_FPS = 24
 EMULATOR_CAPTURE_MAX_RETRIES = 3
 EMULATOR_CAPTURE_RETRY_BACKOFF_SECONDS = 1.0
 
@@ -163,7 +164,6 @@ class EmulatorCaptureSession:
         self.session_id = session_id
         self.state = "stopped"
         self.config_name = ""
-        self.frame_rate = 2
         self.error = ""
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
@@ -180,7 +180,7 @@ class EmulatorCaptureSession:
             return {
                 "state": self.state,
                 "config_name": self.config_name,
-                "frame_rate": self.frame_rate,
+                "frame_rate": EMULATOR_CAPTURE_FPS,
                 "error": self.error,
                 "updated_at": self._updated_at,
                 "last_frame_at": self._updated_at,
@@ -189,11 +189,10 @@ class EmulatorCaptureSession:
                 "last_error_at": self._last_error_at,
             }
 
-    def start(self, config_name: str, frame_rate: int) -> int:
+    def start(self, config_name: str) -> None:
         self.stop(clear_error=True)
         with self._frame_lock:
             self.config_name = config_name
-            self.frame_rate = max(1, min(int(frame_rate), 10))
             self.state = "starting"
             self.error = ""
             self._updated_at = 0.0
@@ -204,7 +203,6 @@ class EmulatorCaptureSession:
         self._stop_event.clear()
         self._thread = threading.Thread(target=self._run, daemon=True, name=f"annotator_capture_{self.session_id}")
         self._thread.start()
-        return self.frame_rate
 
     def stop(self, clear_error: bool = False) -> None:
         self._stop_event.set()
@@ -249,12 +247,14 @@ class EmulatorCaptureSession:
 
     def _run(self) -> None:
         device = None
-        interval = max(0.1, 1.0 / float(self.frame_rate))
+        interval = 1 / EMULATOR_CAPTURE_FPS
+        next_frame_at = time.perf_counter()
         try:
             while not self._stop_event.is_set():
                 if device is None:
                     try:
                         device = open_capture_device(self.config_name)
+                        next_frame_at = time.perf_counter()
                         with self._frame_lock:
                             self.state = "running"
                     except Exception as e:
@@ -280,14 +280,18 @@ class EmulatorCaptureSession:
                 ok, buf = cv2.imencode(".jpg", frame_bgr)
                 if ok:
                     with self._frame_lock:
-                        self._latest_frame = frame_bgr.copy()
+                        self._latest_frame = frame_bgr
                         self._latest_jpeg = buf.tobytes()
                         self._updated_at = time.time()
                         self._retry_count = 0
                         self.error = ""
                         self.state = "running"
 
-                if self._stop_event.wait(interval):
+                next_frame_at += interval
+                now = time.perf_counter()
+                if now - next_frame_at >= interval:
+                    next_frame_at = now
+                if self._stop_event.wait(max(0, next_frame_at - now)):
                     break
         except Exception:
             with self._frame_lock:
@@ -303,9 +307,9 @@ class EmulatorCaptureSession:
 
     def latest_jpeg(self) -> bytes | None:
         with self._frame_lock:
-            if self.state != "running" or self._latest_jpeg is None:
+            if self.state != "running":
                 return None
-            return bytes(self._latest_jpeg)
+            return self._latest_jpeg
 
     def capture_latest_frame(self, output_file: Path) -> None:
         with self._frame_lock:
@@ -638,13 +642,13 @@ class AnnotatorManager:
     def rule_schema() -> dict[str, Any]:
         return get_schema_payload()
 
-    def start_emulator(self, session_id: str, config_name: str, frame_rate: int) -> dict[str, Any]:
+    def start_emulator(self, session_id: str, config_name: str) -> dict[str, Any]:
         session = self._get_session(session_id)
         if config_name not in self.list_configs():
             raise AnnotatorError("invalid_config", f"配置不存在: {config_name}", 400)
-        applied_rate = session.capture_session.start(config_name, frame_rate)
+        session.capture_session.start(config_name)
         logger.info(
-            f"[annotator] emulator start, session={session_id}, config={config_name}, frame_rate={applied_rate}"
+            f"[annotator] emulator start, session={session_id}, config={config_name}, frame_rate={EMULATOR_CAPTURE_FPS}"
         )
         return session.capture_session.status()
 

@@ -13,6 +13,8 @@ class GeneralBuffAssets:
 	# Image Rule Assets
 	# 庭院左上角的加成 
 	I_BUFF_1 = RuleImage(roi_front=(363,32,32,46), roi_back=(344,14,128,76), threshold=0.8, method="Template matching", file="./tasks/Component/GeneralBuff/gb/gb_buff_1.png")
+	# 探索地图顶部的加成入口
+	I_BUFF_EXPLORATION = RuleImage(roi_front=(405,29,35,38), roi_back=(386,12,74,70), threshold=0.8, method="Masked template matching", file="./tasks/Component/GeneralBuff/gb/gb_buff_exploration.png")
 	# description 
 	I_AWAKE = RuleImage(roi_front=(381,130,35,45), roi_back=(360,107,80,447), threshold=0.8, method="Template matching", file="./tasks/Component/GeneralBuff/gb/gb_awake.png")
 	# 御魂加成 

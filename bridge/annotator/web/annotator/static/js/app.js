@@ -83,7 +83,6 @@
     selectedImageCount: document.getElementById("selectedImageCount"),
 
     configName: document.getElementById("configName"),
-    frameRate: document.getElementById("frameRate"),
     startEmulatorBtn: document.getElementById("startEmulatorBtn"),
     stopEmulatorBtn: document.getElementById("stopEmulatorBtn"),
     captureBtn: document.getElementById("captureBtn"),
@@ -2723,11 +2722,9 @@
       throw new Error("请先选择脚本配置");
     }
 
-    const frameRate = Number.parseInt(el.frameRate.value, 10);
     const body = {
       session_id: state.sessionId,
       config_name: configName,
-      frame_rate: Number.isFinite(frameRate) ? frameRate : 2,
     };
 
     const res = await api(`${API_PREFIX}/api/emulator/start`, {

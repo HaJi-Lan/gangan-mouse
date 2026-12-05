@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod layout;
-mod app_settings;
 mod instance;
 mod help;
 mod editor;
@@ -35,8 +34,6 @@ struct Desktop {
     revision: String,
     online: bool,
     updating: bool,
-    app_settings: app_settings::AppSettings,
-    capture_backend_draft: Option<app_settings::CaptureBackend>,
     show_update: bool,
     update_status: ui::UpdateStatus,
     update_root: std::path::PathBuf,
@@ -94,10 +91,7 @@ impl Desktop {
         style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
         style.spacing.button_padding = egui::vec2(8.0, 4.0);
         cc.egui_ctx.set_style_of(egui::Theme::Light, style);
-        let app_settings = app_settings::AppSettings::load(&layout.root);
-        let settings_error = app_settings.as_ref().err().cloned();
         Self {
-            app_settings: app_settings.unwrap_or_default(), capture_backend_draft: None,
             update_root: layout.root.clone(), show_update: false,
             update_status: ui::UpdateStatus::Idle,
             revision: update::revision(&layout), worker: Worker::new(layout, true), online: false,
@@ -105,7 +99,7 @@ impl Desktop {
             restart_required: false,
             deleting: false,
             config_name_dialog: None,
-            error: settings_error,
+            error: None,
             configs: vec![], selected: String::new(), task: "Script".into(), menu: Value::Null,
             translations: Value::Null, groups: Value::Null, editor: editor::Editor::default(),
             pending_action: None, show_help: true, workspace_tab: ui::WorkspaceTab::Settings,

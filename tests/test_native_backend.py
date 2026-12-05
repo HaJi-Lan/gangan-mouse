@@ -91,11 +91,13 @@ class NativeBackendTests(unittest.TestCase):
                                      desktop_window_restore_if_minimized=lambda: None,
                                      _desktop_assert_window_pos=lambda _: None)
             expected = Window.screenshot_desktop_bitblt(window)
-            _, data = self.client.request('capture', hwnd=hwnd, width=23, height=17, client=True)
+            reply, data = self.client.request('capture', hwnd=hwnd, width=23, height=17, client=True)
+            self.assertEqual(reply['backend'], 'gdi')
             actual = np.frombuffer(data, np.uint8).reshape(17,23,3)
             np.testing.assert_array_equal(actual, expected)
             if 'shared_frame' in self.client.features:
                 reply, shared = self.client.capture(hwnd, 23, 17)
+                self.assertEqual(reply['backend'], 'gdi')
                 self.assertEqual(reply.get('shared_bytes'), 23 * 17 * 3)
                 np.testing.assert_array_equal(np.frombuffer(shared, np.uint8).reshape(17,23,3), expected)
                 snapshot = bytes(shared)

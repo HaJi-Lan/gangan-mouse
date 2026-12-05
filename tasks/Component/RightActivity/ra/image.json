@@ -11,18 +11,18 @@
   {
     "itemName": "ra_close",
     "imageName": "ra_ra_close.png",
-    "roiFront": "1256,123,23,44",
-    "roiBack": "1256,123,23,44",
-    "method": "Template matching",
+    "roiFront": "1254,123,25,44",
+    "roiBack": "1250,116,30,60",
+    "method": "Masked template matching",
     "threshold": 0.8,
     "description": "description"
   },
   {
     "itemName": "toggle_button",
     "imageName": "as_toggle_button.png",
-    "roiFront": "1193,527,27,25",
+    "roiFront": "1189,521,34,40",
     "roiBack": "1169,146,73,453",
-    "method": "Template matching",
+    "method": "Masked template matching",
     "threshold": 0.8,
     "description": "description"
   }

@@ -2,9 +2,9 @@
   {
     "itemName": "pet_house",
     "imageName": "pet_pet_house.png",
-    "roiFront": "1012,414,56,25",
+    "roiFront": "1018,424,61,40",
     "roiBack": "952,412,144,60",
-    "method": "Template matching",
+    "method": "Masked template matching",
     "threshold": 0.7,
     "description": "宠物小屋"
   },

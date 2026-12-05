@@ -14,6 +14,11 @@ from module.logger import logger
 
 
 class GeneralBuff(BaseTask, GeneralBuffAssets):
+    def _click_buff_entry(self):
+        for entry in (self.I_BUFF_1, self.I_BUFF_EXPLORATION):
+            if self.appear_then_click(entry, interval=2):
+                break
+
 
     def open_buff(self):
         """
@@ -25,8 +30,7 @@ class GeneralBuff(BaseTask, GeneralBuffAssets):
             self.screenshot()
             if self.appear(self.I_CLOUD):
                 break
-            if self.appear_then_click(self.I_BUFF_1, interval=2):
-                continue
+            self._click_buff_entry()
 
         check_image = self.I_AWAKE
         while 1:
@@ -46,8 +50,7 @@ class GeneralBuff(BaseTask, GeneralBuffAssets):
             self.screenshot()
             if not self.appear(self.I_CLOUD):
                 break
-            if self.appear_then_click(self.I_BUFF_1, interval=2):
-                continue
+            self._click_buff_entry()
 
     def get_area(self, buff: RuleOcr) -> tuple:
         """

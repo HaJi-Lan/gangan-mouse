@@ -1,10 +1,12 @@
 # This Python file uses the following encoding: utf-8
 # @author runhey
 # github https://github.com/runhey
-import time
 import re
-from cached_property import cached_property
+import time
 from datetime import datetime, timedelta
+
+import cv2
+from cached_property import cached_property
 
 from tasks.base_task import BaseTask
 from tasks.Component.GeneralBattle.general_battle import GeneralBattle
@@ -13,7 +15,7 @@ from tasks.GameUi.page import page_realm_raid, page_main, page_shikigami_records
 from tasks.RealmRaid.assets import RealmRaidAssets
 from tasks.RealmRaid.config import RealmRaid, RaidMode, AttackNumber, WhenAttackFail
 from tasks.Component.SwitchSoul.switch_soul import SwitchSoul
-from tasks.Component.GeneralBattle.battle_wait import battle_wait_strategy
+from tasks.Component.GeneralBattle.battle_wait import HookSignal, battle_wait_strategy
 from tasks.Component.CostumeBattle.assets import CostumeBattleAssets
 
 
@@ -26,6 +28,7 @@ from module.atom.click import RuleClick
 
 class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
     medal_grid: ImageGrid = None
+    RAID_PROGRESS_INTERVAL = 15
 
     @cached_property
     def raid_battle_markers(self):
@@ -46,6 +49,9 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
         if self.is_in_prepare(False) or any(self.appear(rule) for rule in
                 (self.I_WIN, self.I_FALSE, self.I_REWARD, self.I_REWARD_GOLD, self.I_DE_WIN)):
             return False
+        # Some raid battles show the top-left controls without the battle info button.
+        if self.appear(self.I_EXIT, threshold=0.9) and self.appear(self.I_FRIENDS, threshold=0.9):
+            return True
         info, back = self.raid_battle_markers
         return self.appear(info) and self.appear(back)
 
@@ -675,8 +681,26 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
                          method="Template matching",
                          file="./tasks/RyouToppa/dev/loser_sign_1.png")
 
+    def _bw_idle_default(self, pub, pri):
+        now = time.monotonic()
+        previous_time, previous_frame = self._raid_progress_sample
+        if now - previous_time < self.RAID_PROGRESS_INTERVAL:
+            return HookSignal.CONTINUE
+
+        frame = None
+        if self.is_in_real_battle(False):
+            # Exclude chat, edge notifications and the bottom controls from the comparison.
+            battlefield = self.device.image[72:560, :1200]
+            frame = cv2.resize(battlefield, (64, 32), interpolation=cv2.INTER_AREA)
+            if previous_frame is not None and cv2.norm(frame, previous_frame, cv2.NORM_L1) > 2 * frame.size:
+                self.device.stuck_record_clear()
+                self.device.stuck_record_add('BATTLE_STATUS_S')
+        self._raid_progress_sample = now, frame
+        return HookSignal.CONTINUE
+
     @battle_wait_strategy()
     def battle_wait(self, *args, **kwargs):
+        self._raid_progress_sample = time.monotonic() - self.RAID_PROGRESS_INTERVAL, None
         return self.battle_wait_with_strategy(*args, **kwargs)
 
 

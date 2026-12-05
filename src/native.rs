@@ -8,8 +8,6 @@ mod preprocess;
 mod scheduler;
 pub(crate) mod config_file;
 #[cfg(windows)]
-mod wgc;
-#[cfg(windows)]
 mod gdi;
 #[cfg(windows)]
 mod shared_frame;
@@ -145,29 +143,6 @@ fn execute(r: &Value, data: &[u8], ocr: &mut ocr::OcrEngine, matcher: &mut visio
             #[cfg(windows)]
             check_window_owner(hwnd, r["pid"].as_u64())?;
             let client = r["client"].as_bool().unwrap_or(false);
-            let backend = r["backend"].as_str().unwrap_or("auto");
-            if !matches!(backend, "auto" | "gdi" | "wgc") {
-                return Err("invalid capture backend".into());
-            }
-            #[cfg(windows)]
-            if client && backend != "gdi" {
-                match wgc::capture(hwnd, (w, h)) {
-                    Ok(Some(bytes)) => {
-                        check_window_owner(hwnd, r["pid"].as_u64())?;
-                        if let Some(name) = r["shared_frame"].as_str() {
-                            shared_frame::write(name, len, |out| { out.copy_from_slice(&bytes); Ok(()) })?;
-                            return Ok((json!({"ok":true,"width":w,"height":h,"backend":"wgc","shared_bytes":len}), vec![]));
-                        }
-                        return Ok((json!({"ok":true,"width":w,"height":h,"backend":"wgc"}), bytes));
-                    }
-                    Ok(None) if backend == "wgc" => return Err("no new WGC frame".into()),
-                    Err(error) if backend == "wgc" => return Err(error),
-                    _ => {}
-                }
-            }
-            if backend == "wgc" {
-                return Err("WGC client capture unavailable".into());
-            }
             #[cfg(windows)]
             if let Some(name) = r["shared_frame"].as_str() {
                 shared_frame::write(name, len, |out| gdi::capture(hwnd, (w,h), (w,h), client, out))?;
