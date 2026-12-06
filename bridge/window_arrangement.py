@@ -57,36 +57,50 @@ def fit_window(cell, frame):
     return client_width + frame_width, (client_width * 9 + 8) // 16 + frame_height
 
 
-def place_window(hwnd, original, cell):
+def window_rect_in_cell(cell, frame, center):
     x, y, width, height = cell
+    window_width, window_height = fit_window((width, height), frame)
+    if center:
+        x += (width - window_width) // 2
+        y += (height - window_height) // 2
+    return x, y, x + window_width, y + window_height
+
+
+def place_window(hwnd, original, cell, *, center=False):
     flags = SWP_NOZORDER | SWP_NOACTIVATE
+
+    def set_rect(rect):
+        left, top, right, bottom = rect
+        SetWindowPos(hwnd, HWND_TOP, left, top, right - left, bottom - top, flags)
+
     frame = window_frame(hwnd, original)
-    target_size = fit_window((width, height), frame)
-    if original == (x, y, x + target_size[0], y + target_size[1]):
+    target = window_rect_in_cell(cell, frame, center)
+    if original == target:
         return
-    SetWindowPos(hwnd, HWND_TOP, x, y, *target_size, flags)
+    set_rect(target)
     try:
         actual = GetWindowRect(hwnd)
         # Moving to another display can change the non-client size.
         new_frame = window_frame(hwnd, actual)
         if new_frame != frame:
-            target_size = fit_window((width, height), new_frame)
-            SetWindowPos(hwnd, HWND_TOP, x, y, *target_size, flags)
+            target = window_rect_in_cell(cell, new_frame, center)
+            set_rect(target)
             actual = GetWindowRect(hwnd)
-        if actual != (x, y, x + target_size[0], y + target_size[1]):
+        if actual != target:
             raise ValueError('窗口未采用网格尺寸，可能已达到最小尺寸')
     except (ValueError, Win32Error):
-        SetWindowPos(hwnd, HWND_TOP, original[0], original[1],
-                     original[2] - original[0], original[3] - original[1], flags)
+        set_rect(original)
         raise
 
 
-def arrange_windows(device, positions, windows):
+def arrange_windows(device, positions, windows, *, quarters=False):
     work = next((screen['work'] for screen in monitors() if screen['device'] == device), None)
     if work is None:
         raise ValueError('显示器已断开，请刷新窗口与屏幕')
     if not isinstance(positions, list) or not positions:
         raise ValueError('请选择要排列的窗口')
+    if quarters and len(positions) != 4:
+        raise ValueError('请选择 4 个窗口参与四分屏')
     available = {window['target']: window for window in windows}
     requested = {}
     for entry in positions:
@@ -118,7 +132,7 @@ def arrange_windows(device, positions, windows):
                     raise ValueError('请先把窗口恢复为普通大小')
                 if window['fixed_position']:
                     raise ValueError('运行中的配置设置了固定坐标，请先清除该设置或停止配置')
-                place_window(hwnd, rect, cell)
+                place_window(hwnd, rect, cell, center=quarters)
                 moved += 1
             except (Win32Error, RequestHumanTakeover, ValueError) as exc:
                 errors.append(f'{label} · HWND {int(window["hwnd"]):#X}：{exc}')

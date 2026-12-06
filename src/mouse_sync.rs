@@ -105,6 +105,13 @@ impl Window {
         }
     }
 
+    fn matching_client_size(&self, source: (i32, i32)) -> Option<(i32, i32)> {
+        // A tiled window can differ by a pixel due to rounding.
+        self.client_size().filter(|&(width, height)| {
+            width.abs_diff(source.0) <= 1 && height.abs_diff(source.1) <= 1
+        })
+    }
+
     fn mouse_position(&self, offset: POINT, size: (i32, i32), screen_coordinates: bool) -> Option<LPARAM> {
         let mut origin = POINT { x: 0, y: 0 };
         unsafe {
@@ -148,6 +155,17 @@ impl Window {
     }
 }
 
+fn map_client_point(point: POINT, source: (i32, i32), target: (i32, i32)) -> POINT {
+    // Map pixel centers, including positions outside the client area during a drag.
+    let scale = |pixel: i32, from: i32, to: i32| {
+        ((f64::from(pixel) + 0.5) * f64::from(to) / f64::from(from)).floor() as i32
+    };
+    POINT {
+        x: scale(point.x, source.0, target.0),
+        y: scale(point.y, source.1, target.1),
+    }
+}
+
 fn process_created_at(process: HANDLE) -> Option<f64> {
     let (mut creation, mut exit, mut kernel, mut user): (FILETIME, FILETIME, FILETIME, FILETIME) =
         unsafe { zeroed() };
@@ -164,11 +182,17 @@ impl Drop for Window {
     }
 }
 
+struct FollowerPress {
+    index: usize,
+    size: (i32, i32),
+    position: LPARAM,
+}
+
 struct LeftPress {
     source: usize,
     size: (i32, i32),
     started: Instant,
-    followers: Vec<(usize, LPARAM)>,
+    followers: Vec<FollowerPress>,
 }
 
 struct Listener {
@@ -226,14 +250,16 @@ impl Listener {
         }
         let mut followers = Vec::new();
         for (index, window) in self.windows.iter().enumerate() {
-            if index == source || window.client_size() != Some(size) {
+            if index == source {
                 continue;
             }
-            let Some(position) = window.mouse_position(point, size, false) else { continue; };
+            let Some(target_size) = window.matching_client_size(size) else { continue; };
+            let offset = map_client_point(point, size, target_size);
+            let Some(position) = window.mouse_position(offset, target_size, false) else { continue; };
             unsafe {
                 PostMessageW(window.hwnd, WM_MOUSEMOVE, 0, position);
                 if PostMessageW(window.hwnd, WM_LBUTTONDOWN, MK_LBUTTON as WPARAM, position) != 0 {
-                    followers.push((index, position));
+                    followers.push(FollowerPress { index, size: target_size, position });
                 }
             }
         }
@@ -250,17 +276,18 @@ impl Listener {
             self.release();
             return;
         }
-        press.followers.retain_mut(|(index, last)| {
-            let window = &self.windows[*index];
-            if window.client_size() != Some(press.size) {
-                Self::release_window(window, *last);
+        press.followers.retain_mut(|follower| {
+            let window = &self.windows[follower.index];
+            if window.client_size() != Some(follower.size) {
+                Self::release_window(window, follower.position);
                 return false;
             }
-            if let Some(position) = window.mouse_position(point, press.size, false) {
-                if position != *last
+            let offset = map_client_point(point, press.size, follower.size);
+            if let Some(position) = window.mouse_position(offset, follower.size, false) {
+                if position != follower.position
                     && unsafe { PostMessageW(window.hwnd, WM_MOUSEMOVE, MK_LBUTTON as WPARAM, position) } != 0
                 {
-                    *last = position;
+                    follower.position = position;
                 }
             }
             true
@@ -295,12 +322,14 @@ impl Listener {
             if GetAsyncKeyState(VK_CONTROL.into()) < 0 { wheel |= MK_CONTROL; }
         }
         for (index, window) in self.windows.iter().enumerate() {
-            if index == source || window.client_size() != Some(size) {
+            if index == source {
                 continue;
             }
-            let Some(position) = window.mouse_position(point, size, true) else { continue; };
+            let Some(target_size) = window.matching_client_size(size) else { continue; };
+            let offset = map_client_point(point, size, target_size);
+            let Some(position) = window.mouse_position(offset, target_size, true) else { continue; };
             let held = self.timer == 0 && self.pressed.as_ref().is_some_and(|press| {
-                press.followers.iter().any(|(follower, _)| *follower == index)
+                press.followers.iter().any(|follower| follower.index == index)
             });
             let state = if held { wheel | MK_LBUTTON } else { wheel };
             unsafe { PostMessageW(window.hwnd, message, state as WPARAM, position) };
@@ -313,8 +342,8 @@ impl Listener {
             self.timer = 0;
         }
         if let Some(press) = self.pressed.take() {
-            for (index, position) in press.followers {
-                Self::release_window(&self.windows[index], position);
+            for follower in press.followers {
+                Self::release_window(&self.windows[follower.index], follower.position);
             }
         }
     }
@@ -412,11 +441,11 @@ mod tests {
     struct TestWindow(HWND);
 
     impl TestWindow {
-        fn new(width: i32) -> Self {
+        fn new((width, height): (i32, i32)) -> Self {
             let hwnd = unsafe {
                 CreateWindowExW(
                     WS_EX_NOACTIVATE, windows_sys::w!("STATIC"), windows_sys::w!("Mouse sync test"),
-                    WS_POPUP | WS_VISIBLE, -25000, -25000, width, 120,
+                    WS_POPUP | WS_VISIBLE, -25000, -25000, width, height,
                     null_mut(), null_mut(), null_mut(), std::ptr::null(),
                 )
             };
@@ -456,7 +485,8 @@ mod tests {
     fn mirrors_click_to_every_same_size_window_without_repeating_the_source() {
         let dpi = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         assert!(!dpi.is_null());
-        let [source, second, third, different] = [240, 240, 240, 260].map(TestWindow::new);
+        let [source, second, third, different] =
+            [(240, 120), (240, 120), (240, 120), (260, 120)].map(TestWindow::new);
         let targets = [&source, &second, &third, &different].map(TestWindow::target);
         let windows = targets.iter().map(|target| Window::open(target).unwrap()).collect();
         let mut listener = Listener::new(windows, None);
@@ -483,10 +513,34 @@ mod tests {
     }
 
     #[test]
+    fn mirrors_each_quarter_screen_window_to_all_three_others() {
+        let dpi = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        assert!(!dpi.is_null());
+        let sizes = [(943, 531), (944, 531), (943, 531), (944, 531)];
+        let windows = sizes.map(TestWindow::new);
+        let targets = windows.each_ref().map(TestWindow::target);
+        let mut listener = Listener::new(
+            targets.iter().map(|target| Window::open(target).unwrap()).collect(),
+            None,
+        );
+        for (source, size) in sizes.into_iter().enumerate() {
+            listener.press(source, size, POINT { x: size.0 - 1, y: size.1 - 1 });
+            listener.release();
+            for (index, window) in windows.iter().enumerate() {
+                let (width, height) = sizes[index];
+                let position = (index != source).then_some((((height - 1) << 16) | (width - 1)) as LPARAM);
+                assert_eq!(window.take_message(WM_LBUTTONDOWN), position);
+                assert_eq!(window.take_message(WM_LBUTTONUP), position);
+            }
+        }
+        unsafe { SetThreadDpiAwarenessContext(dpi) };
+    }
+
+    #[test]
     fn only_the_primary_window_sends_clicks_in_primary_mode() {
         let dpi = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         assert!(!dpi.is_null());
-        let [primary, second, third] = [240; 3].map(TestWindow::new);
+        let [primary, second, third] = [(240, 120); 3].map(TestWindow::new);
         let targets = [&primary, &second, &third].map(TestWindow::target);
         let windows = targets.iter().map(|target| Window::open(target).unwrap()).collect();
         let mut listener = Listener::new(windows, Some(primary.0));
@@ -516,7 +570,7 @@ mod tests {
     fn holds_left_button_through_drag_and_releases_at_the_final_point() {
         let dpi = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         assert!(!dpi.is_null());
-        let [source, follower] = [240; 2].map(TestWindow::new);
+        let [source, follower] = [(240, 120), (241, 121)].map(TestWindow::new);
         let windows = [&source, &follower].map(TestWindow::target).iter()
             .map(|target| Window::open(target).unwrap()).collect();
         let mut listener = Listener::new(windows, None);
@@ -527,12 +581,12 @@ mod tests {
         listener.pressed.as_mut().unwrap().started -= Duration::from_millis(300);
         assert_eq!(follower.take_message(WM_LBUTTONUP), None);
 
-        listener.handle(WM_MOUSEMOVE, source.screen_position(POINT { x: 110, y: 75 }), 0);
-        assert_eq!(follower.take_message_with_state(WM_MOUSEMOVE), Some((MK_LBUTTON as WPARAM, (75 << 16) | 110)));
+        listener.handle(WM_MOUSEMOVE, source.screen_position(POINT { x: 150, y: 75 }), 0);
+        assert_eq!(follower.take_message_with_state(WM_MOUSEMOVE), Some((MK_LBUTTON as WPARAM, (76 << 16) | 151)));
         assert_eq!(follower.take_message(WM_LBUTTONUP), None);
         let end = source.screen_position(POINT { x: 265, y: 140 });
         listener.handle(WM_LBUTTONUP, end, 0);
-        let end_position = (140 << 16) | 265;
+        let end_position = (141 << 16) | 266;
         assert_eq!(follower.take_message_with_state(WM_MOUSEMOVE), Some((MK_LBUTTON as WPARAM, end_position)));
         assert_eq!(follower.take_message(WM_LBUTTONUP), Some(end_position));
         assert_eq!(follower.take_message(WM_LBUTTONUP), None);
@@ -543,13 +597,13 @@ mod tests {
     fn preserves_wheel_direction_and_follower_screen_coordinates() {
         let dpi = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         assert!(!dpi.is_null());
-        let [source, follower, different] = [240, 240, 260].map(TestWindow::new);
+        let [source, follower, different] = [(240, 120), (241, 121), (260, 120)].map(TestWindow::new);
         let windows = [&source, &follower, &different].map(TestWindow::target).iter()
             .map(|target| Window::open(target).unwrap()).collect();
         let listener = Listener::new(windows, None);
         assert_ne!(unsafe { SetWindowPos(follower.0, null_mut(), -25800, -25600, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) }, 0);
-        let point = POINT { x: 46, y: 23 };
-        let expected = follower.screen_position(point);
+        let point = POINT { x: 146, y: 83 };
+        let expected = follower.screen_position(POINT { x: 147, y: 84 });
         for (message, delta) in [(WM_MOUSEWHEEL, -120i16), (WM_MOUSEWHEEL, 120), (WM_MOUSEHWHEEL, -120)] {
             listener.scroll(0, (240, 120), point, message, u32::from(delta as u16) << 16);
             let (state, position) = follower.take_message_with_state(message).unwrap();

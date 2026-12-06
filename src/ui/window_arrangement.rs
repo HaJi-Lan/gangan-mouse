@@ -45,7 +45,7 @@ impl MouseSyncSelection {
         if running {
             ui.small("请先停止所有配置，再开启鼠标同步。");
         } else {
-            ui.small("勾选至少两个同分辨率窗口，可指定一个主窗口。");
+            ui.small("勾选至少两个窗口。画面宽高各允许相差 1 像素，可指定主窗口。");
         }
         request
     }
@@ -75,6 +75,7 @@ impl MouseSyncSelection {
 pub(crate) struct Arrangement {
     snapshot: Option<Snapshot>,
     device: String,
+    quarters: bool,
     columns: i32,
     gap: i32,
     margin: i32,
@@ -87,6 +88,7 @@ impl Default for Arrangement {
         Self {
             snapshot: None,
             device: String::new(),
+            quarters: false,
             columns: 3,
             gap: 0,
             margin: 0,
@@ -135,6 +137,21 @@ impl Window {
 
 fn size(rect: [i32; 4]) -> [i32; 2] {
     [rect[2] - rect[0], rect[3] - rect[1]]
+}
+
+fn quarter_cells([left, top, right, bottom]: [i32; 4]) -> [[i32; 4]; 4] {
+    let left_width = (right - left) / 2;
+    let top_height = (bottom - top) / 2;
+    let right_width = right - left - left_width;
+    let bottom_height = bottom - top - top_height;
+    let middle_x = left + left_width;
+    let middle_y = top + top_height;
+    [
+        [left, top, left_width, top_height],
+        [middle_x, top, right_width, top_height],
+        [left, middle_y, left_width, bottom_height],
+        [middle_x, middle_y, right_width, bottom_height],
+    ]
 }
 
 fn grid_cells(work: [i32; 4], columns: i32, gap: i32, margin: i32, windows: &[&Window]) -> Vec<[i32; 4]> {
@@ -224,19 +241,27 @@ impl Arrangement {
         let monitor = snapshot.monitors.iter().find(|monitor| monitor.device == self.device).unwrap_or(current);
         let work = monitor.work;
         ui.horizontal_wrapped(|ui| {
-            ui.add(egui::DragValue::new(&mut self.columns).range(1..=16).prefix("每行 "));
-            ui.add(egui::DragValue::new(&mut self.gap).range(0..=240).prefix("间距 "));
-            ui.add(egui::DragValue::new(&mut self.margin).range(0..=240).prefix("留白 "));
+            ui.selectable_value(&mut self.quarters, false, "自定义网格");
+            ui.selectable_value(&mut self.quarters, true, "四分屏");
+            if !self.quarters {
+                ui.add(egui::DragValue::new(&mut self.columns).range(1..=16).prefix("每行 "));
+                ui.add(egui::DragValue::new(&mut self.gap).range(0..=240).prefix("间距 "));
+                ui.add(egui::DragValue::new(&mut self.margin).range(0..=240).prefix("留白 "));
+            }
         });
 
         let windows: Vec<_> = snapshot.windows.iter()
             .filter(|window| window.unavailable().is_none() && !self.excluded.contains(&window.target))
             .collect();
         let [width, height] = size(work);
-        let cells = grid_cells(work, self.columns, self.gap, self.margin, &windows);
+        let cells = if self.quarters {
+            quarter_cells(work).to_vec()
+        } else {
+            grid_cells(work, self.columns, self.gap, self.margin, &windows)
+        };
         let tiles: Option<Vec<_>> = windows.iter().zip(&cells)
             .map(|(window, &cell)| fit_window(cell, window.frame)).collect();
-        ui.strong("网格预览");
+        ui.strong(if self.quarters { "四分屏预览" } else { "网格预览" });
         let scale = (ui.available_width().max(1.0) / width as f32).min(235.0 / height as f32);
         let (canvas, _) = ui.allocate_exact_size(egui::vec2(width as f32, height as f32) * scale, egui::Sense::hover());
         let to_screen = |[x, y]: [i32; 2]| {
@@ -245,7 +270,11 @@ impl Arrangement {
         let clip = ui.clip_rect().intersect(canvas);
         let painter = ui.painter().with_clip_rect(clip);
         painter.rect_filled(canvas, 7.0, INK);
-        for ((window, &[x, y, _, _]), &[width, height]) in windows.iter().zip(&cells).zip(tiles.iter().flatten()) {
+        for ((window, &[mut x, mut y, cell_width, cell_height]), &[width, height]) in windows.iter().zip(&cells).zip(tiles.iter().flatten()) {
+            if self.quarters {
+                x += (cell_width - width) / 2;
+                y += (cell_height - height) / 2;
+            }
             let rect = egui::Rect::from_min_size(to_screen([x, y]), egui::vec2(width as f32, height as f32) * scale);
             let active = window.bound_to.as_ref().is_some_and(|name| states.get(name).copied().unwrap_or(0) != 0);
             let fill = if active { ACCENT } else { Color32::from_rgb(47, 60, 75) };
@@ -261,13 +290,19 @@ impl Arrangement {
             }
         }
         if tiles.is_none() {
-            ui.colored_label(DANGER, "网格太小，请减少每行窗口数、间距或留白。");
+            let message = if self.quarters { "当前显示器工作区太小。" } else { "网格太小，请减少每行窗口数、间距或留白。" };
+            ui.colored_label(DANGER, message);
         }
-        if ui.add_enabled(editable && !windows.is_empty() && tiles.is_some(), primary_button("应用排列")).clicked() {
+        let can_arrange = if self.quarters { windows.len() == 4 } else { !windows.is_empty() };
+        if self.quarters && !can_arrange {
+            ui.small("请勾选 4 个窗口参与四分屏。");
+        }
+        let apply_label = if self.quarters { "应用四分屏" } else { "应用排列" };
+        if ui.add_enabled(editable && can_arrange && tiles.is_some(), primary_button(apply_label)).clicked() {
             let positions: Vec<_> = windows.iter().zip(&cells).map(|(window, cell)| {
                 json!({"target": window.target, "cell": cell})
             }).collect();
-            return Some(json!({"command": "arrange_windows", "device": self.device, "positions": positions}));
+            return Some(json!({"command": "arrange_windows", "device": self.device, "positions": positions, "quarters": self.quarters}));
         }
         ui.separator();
         if let Some(sync) = sync.as_deref_mut() {
@@ -348,6 +383,14 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quarters_cover_the_entire_work_area_with_odd_dimensions() {
+        assert_eq!(quarter_cells([-1921, -80, 0, 1001]), [
+            [-1921, -80, 960, 540], [-961, -80, 961, 540],
+            [-1921, 460, 960, 541], [-961, 460, 961, 541],
+        ]);
+    }
 
     #[test]
     fn three_columns_resize_windows_even_when_the_last_row_is_incomplete() {

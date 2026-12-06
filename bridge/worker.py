@@ -164,7 +164,8 @@ class Runtime:
             windows = self.arrangement_windows()
             result = {}
             if command == 'arrange_windows':
-                result = arrange_windows(request.get('device'), request.get('positions'), windows)
+                result = arrange_windows(request.get('device'), request.get('positions'), windows,
+                                         quarters=request.get('quarters') is True)
             elif command == 'close_windows':
                 close_all = request.get('all_windows') is True
                 targets = [window['target'] for window in windows] if close_all else request.get('targets')
