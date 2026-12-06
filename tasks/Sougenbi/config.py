@@ -19,8 +19,10 @@ class SougenbiClass(str, Enum):
 class SougenbiConfig(ConfigBase):
     sougenbi_class: SougenbiClass = Field(default=SougenbiClass.Foolery)
     # 限制时间
+    limit_time_enable: bool = Field(default=True, description='limit_time_enable_help')
     limit_time: Time = Field(default=Time(minute=30), description='limit_time_help')
     # 限制次数
+    limit_count_enable: bool = Field(default=True, description='limit_count_enable_help')
     limit_count: int = Field(default=30, description='limit_count_help')
 
     # 加成

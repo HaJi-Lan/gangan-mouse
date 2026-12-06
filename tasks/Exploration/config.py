@@ -89,7 +89,9 @@ class ExplorationConfig(BaseModel):
 
     user_status: UserStatus = Field(default=UserStatus.ALONE, description='user_status_help_')
     # current_exploration_count: int = Field(title='探索次数', default='7', description='默认探索7次')
+    limit_time_enable: bool = Field(default=True, description='limit_time_enable_help')
     limit_time: Time = Field(default=Time(minute=30), description='limit_time_help')
+    limit_count_enable: bool = Field(default=True, description='limit_count_enable_help')
     minions_cnt: int = Field(title='战斗次数', default=30, ge=0, description='minions_cnt_help')
 
     exploration_level: ExplorationLevel = Field(title='探索等级', default=ExplorationLevel.EXPLORATION_28,

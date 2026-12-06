@@ -82,10 +82,10 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, SougenbiAssets):
 
             if not self.appear(self.I_S_CHECK_SOUGENBI):
                 continue
-            if self.current_count >= con.sougenbi_config.limit_count:
+            if con.sougenbi_config.limit_count_enable and self.current_count >= con.sougenbi_config.limit_count:
                 logger.info('Sougenbi count limit out')
                 break
-            if datetime.now() - self.start_time >= self.limit_time:
+            if con.sougenbi_config.limit_time_enable and datetime.now() - self.start_time >= self.limit_time:
                 logger.info('Sougenbi time limit out')
                 break
             ticket = number_target.ocr(self.device.image)

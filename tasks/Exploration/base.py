@@ -414,10 +414,10 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
 
     def round_limit_reached(self) -> bool:
         settings = self._config.exploration_config
-        if 0 < settings.minions_cnt <= self.minions_cnt:
+        if settings.limit_count_enable and 0 < settings.minions_cnt <= self.minions_cnt:
             logger.info(f'探索已完成 {self.minions_cnt} 次挑战')
             return True
-        if self.limit_time and datetime.now() - self.start_time >= self.limit_time:
+        if settings.limit_time_enable and self.limit_time and datetime.now() - self.start_time >= self.limit_time:
             logger.info('探索已达到本轮时限')
             return True
         return False

@@ -119,26 +119,28 @@ class ScriptTask(GameUi, HyaSlave, SwitchOnmyoji):
 
     def run(self):
         hya_count: int = 0
-        self.limit_count: int = self._config.hyakkiyakou_config.hya_limit_count
-        limit_time = self._config.hyakkiyakou_config.hya_limit_time
+        mode = self._config.hyakkiyakou_config
+        self.limit_count = mode.hya_limit_count if mode.limit_count_enable else None
+        limit_time = mode.hya_limit_time
         self.limit_time: timedelta = timedelta(hours=limit_time.hour, minutes=limit_time.minute,
                                                seconds=limit_time.second)
+        if not mode.limit_time_enable:
+            self.limit_time = None
         self.goto_page(page_onmyodo)
-        self.switch_onmyoji(self._config.hyakkiyakou_config.hya_onmyoji)
+        self.switch_onmyoji(mode.hya_onmyoji)
         self.goto_page(page_hyakkiyakou)
 
         while 1:
-            if hya_count >= self.limit_count:
+            if self.limit_count is not None and hya_count >= self.limit_count:
                 logger.info('Hyakkiyakou count limit out')
                 break
-            if datetime.now() - self.start_time >= self.limit_time:
+            if self.limit_time is not None and datetime.now() - self.start_time >= self.limit_time:
                 logger.info('Hyakkiyakou time limit out')
                 break
 
             self.one()
             hya_count += 1
-            logger.info(f'count: {hya_count}/{self.limit_count}')
-            logger.info(f'time: {(datetime.now() - self.start_time).total_seconds():.1f}s/{self.limit_time.total_seconds()}s')
+            self.log_round_progress(hya_count)
 
         while 1:
             self.screenshot()
@@ -150,6 +152,15 @@ class ScriptTask(GameUi, HyaSlave, SwitchOnmyoji):
         self.ui_click_until_disappear(self.I_HCLOSE_RED)
         self.set_next_run(task='Hyakkiyakou', success=True, finish=False)
         raise TaskEnd
+
+    def log_round_progress(self, count):
+        elapsed = (datetime.now() - self.start_time).total_seconds()
+        count_text = str(count) if self.limit_count is None else f'{count}/{self.limit_count}'
+        time_text = f'{elapsed:.1f}s'
+        if self.limit_time is not None:
+            time_text += f'/{self.limit_time.total_seconds()}s'
+        logger.info(f'count: {count_text}')
+        logger.info(f'time: {time_text}')
 
     # ------------ 新增三个函数：用于检测 ------------
     def _rarity_score(self, class_id: int) -> int:

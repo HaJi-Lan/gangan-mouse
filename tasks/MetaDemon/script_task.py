@@ -252,14 +252,6 @@ class ScriptTask(RightActivity, Battle, GeneralBattle, SwitchSoul, Star56):
         self.screenshot()
         if self.is_star56():
             logger.info('Star 5 or 6 demon found')
-            while 1:
-                sleep(0.4)
-                self.screenshot()
-                detect_full_name = self.O_MD_FULL_NAME.ocr_single(self.device.image)
-                if detect_full_name:
-                    break
-            logger.info(f'召唤到高星鬼王: {detect_full_name}')
-            self.config.notifier.push(content=f'召唤到高星鬼王: {detect_full_name}', title='超鬼王')
         return True
 
     def battle_boss(self, group: int = None, team: int = None) -> bool:

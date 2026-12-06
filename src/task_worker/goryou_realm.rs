@@ -5,8 +5,8 @@ use std::{io::{BufRead, Write}, thread, time::{Duration, Instant}};
 #[derive(Deserialize)]
 struct Settings {
     stage: Option<usize>,
-    limit_seconds: u32,
-    limit_count: i64,
+    limit_seconds: Option<u32>,
+    limit_count: Option<i64>,
     lock_team: bool,
     soul: SoulSettings,
 }
@@ -52,11 +52,11 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
             continue;
         }
         let progress: BattleProgress = io.call(Action::BattleProgress)?;
-        if progress.count >= settings.limit_count {
+        if settings.limit_count.is_some_and(|limit| progress.count >= limit) {
             io.log("info", "GoryouRealm count limit out")?;
             break;
         }
-        if progress.elapsed_seconds >= f64::from(settings.limit_seconds) {
+        if settings.limit_seconds.is_some_and(|limit| progress.elapsed_seconds >= f64::from(limit)) {
             io.log("info", "GoryouRealm time limit out")?;
             break;
         }

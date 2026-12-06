@@ -130,8 +130,8 @@ struct ToppaSettings {
     soul: SoulSettings,
     access: bool,
     locked: bool,
-    count: i64,
-    seconds: f64,
+    count: Option<i64>,
+    seconds: Option<f64>,
     areas: usize,
 }
 
@@ -178,7 +178,7 @@ fn toppa<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
             break false;
         }
         let progress: BattleProgress = io.call(Action::BattleProgress)?;
-        if progress.count >= settings.count || progress.elapsed_seconds >= settings.seconds {
+        if settings.count.is_some_and(|limit| progress.count >= limit) || settings.seconds.is_some_and(|limit| progress.elapsed_seconds >= limit) {
             break true;
         }
         if !step::<bool, _, _>(io, Step::AttackArea { index: area })? {

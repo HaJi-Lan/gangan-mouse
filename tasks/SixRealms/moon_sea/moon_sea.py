@@ -41,10 +41,10 @@ class MoonSea(MoonSeaMap, MoonSeaL101, MoonSeaL102, MoonSeaL103, MoonSeaL104, Mo
         )
         cnt = 0
         while 1:
-            if cnt >= max_cont:
+            if self._conf.limit_count_enable and cnt >= max_cont:
                 logger.info('Run out of count, exit')
                 break
-            if datetime.now() - self.start_time >= max_time:
+            if self._conf.limit_time_enable and datetime.now() - self.start_time >= max_time:
                 logger.info('Run out of time, exit')
                 break
             self.one()

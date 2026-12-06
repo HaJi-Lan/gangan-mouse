@@ -67,7 +67,7 @@ mod tests {
     #[test]
     fn current_scope_includes_restored_and_scroll_tasks_only_once() {
         let catalog = TaskCatalog::bundled();
-        assert_eq!(catalog.keys.len(), 27);
+        assert_eq!(catalog.keys.len(), 26);
         for task in ["Dokan", "RyouToppa", "HeroTest", "MemoryScrolls", "RealmRaid"] {
             assert!(catalog.allows(task));
             assert!(catalog.allows(&config_key(task)));
@@ -84,7 +84,7 @@ mod tests {
         let catalog = TaskCatalog::bundled();
         for task in ["DailyTrifles", "WeeklyTrifles", "FindJade", "FloatParade", "Quiz", "KittyShop",
                 "DyeTrials", "BudokaiTournament", "CollectiveMissions", "Hunt", "GuildBanquet",
-                "GuildActivityMonitor", "FutureUpstreamTask"] {
+                "GuildActivityMonitor", "Restart", "FutureUpstreamTask"] {
             assert!(!catalog.allows(task));
             assert!(!catalog.allows(&config_key(task)));
             let rejected = catalog.rejection(&json!({"command":"set", "task":task, "id":17})).unwrap();

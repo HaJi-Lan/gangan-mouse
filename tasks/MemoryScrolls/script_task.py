@@ -100,11 +100,6 @@ class ScriptTask(GameUi, MemoryScrollsAssets):
                     self.set_next_run(task='MemoryScrolls', success=False)
                     raise TaskEnd
         
-        # 到达指定进度时进行通知提示
-        if con.notification_95 and not self.appear(self.I_MS_COMPLETE_95):
-            logger.info('Memory Scrolls progress reached 95%, sending notification')
-            self.config.notifier.push(title='追忆绘卷进度95%', content='绘卷进度已达95%，请立即空降')
-
         # 判断是否需要捐献碎片
         if self.appear(self.I_MS_CONTRIBUTE) or not self.appear(self.I_MS_COMPLETE):
             logger.info(f'Contributing Memory Scrolls for scroll {con.scroll_number.name}')

@@ -11,15 +11,15 @@ import numpy as np
 from module.atom.ocr import RuleOcr
 from module.exception import TaskEnd, GamePageUnknownError
 from tasks.GoryouRealm.script_task import ScriptTask
-from tasks.GoryouRealm.config import GoryouClass
+from tasks.GoryouRealm.config import GoryouClass, GoryouConfig
 
 
 class GoryouTicketsTests(unittest.TestCase):
     def task(self, samples, limit=1):
         task = object.__new__(ScriptTask)
         task.config = NS(goryou_realm=NS(
-            goryou_config=NS(limit_time=time(1), limit_count=limit,
-                            goryou_class=GoryouClass.Dark_Divine_Dragon),
+            goryou_config=GoryouConfig(limit_time=time(1), limit_count=limit,
+                                       goryou_class=GoryouClass.Dark_Divine_Dragon),
             switch_soul_config=NS(enable=False),
             general_battle_config=NS(lock_team_enable=False)))
         task.start_time = datetime.now()

@@ -29,13 +29,6 @@ pub(super) enum Step {
     FrogHistory,
     FrogResult,
     FrogBet,
-    AppRunning,
-    DesktopWindow,
-    OwnWindow,
-    StopApp,
-    StopDesktop,
-    StartAndLogin,
-    RestartFailed,
 }
 
 fn step<T: DeserializeOwned, R: BufRead, W: Write>(io: &mut TaskIo<R, W>, step: Step) -> Result<T> {
@@ -47,7 +40,6 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>, command: &str) ->
         "ActivityShikigami" => climb(io),
         "MetaDemon" => meta(io),
         "FrogBoss" => frog(io),
-        "Restart" => restart(io),
         _ => Err(format!("unsupported activity: {command}").into()),
     }
 }
@@ -64,14 +56,14 @@ enum Mode {
 #[derive(Deserialize)]
 struct ClimbMode {
     mode: Mode,
-    limit: u64,
+    limit: Option<u64>,
     preset: bool,
 }
 
 #[derive(Deserialize)]
 struct ClimbSettings {
     modes: Vec<ClimbMode>,
-    remaining_seconds: f64,
+    remaining_seconds: Option<f64>,
     random_sleep: bool,
 }
 
@@ -97,7 +89,7 @@ fn climb<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
 
 fn climb_mode<R: BufRead, W: Write>(
     io: &mut TaskIo<R, W>, mode: &ClimbMode, count: &mut u64, started: Instant,
-    seconds: f64, random_sleep: bool,
+    seconds: Option<f64>, random_sleep: bool,
 ) -> Result<bool> {
     let scene = match mode.mode {
         Mode::Ap100 => return Ok(false),
@@ -121,10 +113,10 @@ fn climb_mode<R: BufRead, W: Write>(
     let mut last_ocr = Instant::now();
     loop {
         io.screenshot()?;
-        if started.elapsed().as_secs_f64() >= seconds {
+        if seconds.is_some_and(|limit| started.elapsed().as_secs_f64() >= limit) {
             return Ok(true);
         }
-        if *count >= mode.limit {
+        if mode.limit.is_some_and(|limit| *count >= limit) {
             break;
         }
         if mode.mode == Mode::Pass
@@ -389,38 +381,6 @@ fn frog<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
             step::<(), _, _>(io, Step::FrogBet)?;
             idle = Instant::now();
         }
-    }
-    Ok(())
-}
-
-#[derive(Deserialize)]
-struct RestartSettings {
-    force_restart: bool,
-}
-
-fn restart<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
-    let settings: RestartSettings = io.call(Action::Settings)?;
-    if settings.force_restart {
-        if step::<bool, _, _>(io, Step::DesktopWindow)? && !step::<bool, _, _>(io, Step::OwnWindow)?
-            && !step::<bool, _, _>(io, Step::StopDesktop)?
-        {
-            return step(io, Step::RestartFailed);
-        }
-    } else if step::<bool, _, _>(io, Step::AppRunning)? {
-        step::<(), _, _>(io, Step::StopApp)?;
-    }
-    let mut ready = false;
-    for _ in 0..3 {
-        if step::<bool, _, _>(io, Step::StartAndLogin)? {
-            ready = true;
-            break;
-        }
-        if !step::<bool, _, _>(io, Step::StopDesktop)? {
-            break;
-        }
-    }
-    if !ready {
-        return step(io, Step::RestartFailed);
     }
     Ok(())
 }

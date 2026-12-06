@@ -88,10 +88,10 @@ class ScriptTask(
                 continue
 
             #限制
-            if self.current_count >= self._task_config.eternity_sea_config.limit_count:
+            if self._task_config.eternity_sea_config.limit_count_enable and self.current_count >= self._task_config.eternity_sea_config.limit_count:
                 logger.info("EternitySea count limit out")
                 break
-            if datetime.now() - self.start_time >= self._limit_time:
+            if self._task_config.eternity_sea_config.limit_time_enable and datetime.now() - self.start_time >= self._limit_time:
                 logger.info("EternitySea time limit out")
                 break
 
@@ -188,10 +188,10 @@ class ScriptTask(
             self.screenshot()
 
             #限制
-            if self.current_count >= self._task_config.eternity_sea_config.limit_count:
+            if self._task_config.eternity_sea_config.limit_count_enable and self.current_count >= self._task_config.eternity_sea_config.limit_count:
                 logger.info("EternitySea count limit out")
                 break
-            if datetime.now() - self.start_time >= self._limit_time:
+            if self._task_config.eternity_sea_config.limit_time_enable and datetime.now() - self.start_time >= self._limit_time:
                 logger.info("EternitySea time limit out")
                 break
 
@@ -238,10 +238,10 @@ class ScriptTask(
             if not self._is_in_eternity_sea():
                 continue
 
-            if self.current_count >= self._task_config.eternity_sea_config.limit_count:
+            if self._task_config.eternity_sea_config.limit_count_enable and self.current_count >= self._task_config.eternity_sea_config.limit_count:
                 logger.info("EternitySea count limit out")
                 break
-            if datetime.now() - self.start_time >= self._limit_time:
+            if self._task_config.eternity_sea_config.limit_time_enable and datetime.now() - self.start_time >= self._limit_time:
                 logger.info("EternitySea time limit out")
                 break
 

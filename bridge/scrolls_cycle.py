@@ -15,6 +15,7 @@ COLLECTION_GROUPS = {
     'cycle_raid_battle': ('RealmRaid', 'general_battle_config'),
     'cycle_raid_soul': ('RealmRaid', 'switch_soul_config'),
 }
+LOGIN_GROUPS = ('harvest_config', 'login_character_config')
 
 
 def desktop_manages_setting(task, group, field):
@@ -68,6 +69,9 @@ def task_schema(config, task):
         groups = config.model.script_task(task)
         if task_key == 'exploration':
             groups.pop('scrolls', None)
+        elif task_key == 'global_game':
+            login = config.model.script_task('Restart')
+            groups.update({group: login[group] for group in LOGIN_GROUPS})
     if 'scrolls' in groups:
         groups['scrolls'] = [field for field in groups['scrolls'] if field['name'] != 'scrolls_cd']
     hidden_fields = {'buff_gold_50_click', 'buff_gold_100_click',
@@ -81,7 +85,8 @@ def task_schema(config, task):
                         and not desktop_manages_setting(task_key, name, field['name'])]
         source_group = COLLECTION_GROUPS.get(name, (task, name))[1]
         if task_key == 'memory_scrolls' and source_group == 'exploration_config':
-            groups[name] = [field for field in groups[name] if field['name'] not in ('limit_time', 'minions_cnt')]
+            groups[name] = [field for field in groups[name] if field['name'] not in (
+                                'limit_time_enable', 'limit_time', 'limit_count_enable', 'minions_cnt')]
         if source_group in ('switch_soul', 'switch_soul_config'):
             del groups[name]
         elif source_group == 'general_battle_config' or (task_key == 'hero_test' and source_group == 'general_battle'):
@@ -94,8 +99,11 @@ def task_schema(config, task):
 
 def set_task_arg(config, task, group, argument, value):
     from module.config.utils import convert_to_underscore
-    if convert_to_underscore(task) == 'memory_scrolls' and group in COLLECTION_GROUPS:
+    task_key = convert_to_underscore(task)
+    if task_key == 'memory_scrolls' and group in COLLECTION_GROUPS:
         task, group = COLLECTION_GROUPS[group]
+    elif task_key == 'global_game' and group in LOGIN_GROUPS:
+        task = 'Restart'
     if group == 'scrolls' and argument == 'scrolls_cd':
         raise ValueError('旧间隔时间已替换为可选的随机 5～25 秒切换间隔')
     if group == 'scrolls' and argument == 'scrolls_threshold':

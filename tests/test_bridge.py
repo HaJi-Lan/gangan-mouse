@@ -39,6 +39,8 @@ class BridgeTests(unittest.TestCase):
         legacy_path = cls.fixture / 'config/legacy.json'
         legacy = json.loads(template.read_text('utf-8'))
         legacy['orochi']['scheduler'].update(enable=True, next_run='2099-01-01 00:00:00')
+        for flag in ('limit_time_enable', 'limit_count_enable'):
+            legacy['orochi']['orochi_config'].pop(flag, None)
         legacy['exploration']['scrolls']['scrolls_enable'] = True
         legacy_path.write_text(json.dumps(legacy), encoding='utf-8')
         (cls.fixture / 'script.py').write_text('''
@@ -157,19 +159,21 @@ class Script:
                                          ['lock_team_enable', 'random_click_swipt_enable'])
                 if task == 'HeroTest':
                     self.assertEqual({field['name'] for field in result['data']['groups']['herotest']},
-                                     {'layer', 'skill_mode', 'limit_time', 'limit_count'})
+                                     {'layer', 'skill_mode', 'limit_time', 'limit_count',
+                                      'limit_time_enable', 'limit_count_enable'})
                     self.assertEqual([field['name'] for field in result['data']['groups']['general_battle']],
                                      ['lock_team_enable', 'random_click_swipt_enable'])
 
     def test_standalone_exploration_and_scrolls_use_their_own_limits(self):
+        exploration_limits = {'limit_time', 'minions_cnt', 'limit_time_enable', 'limit_count_enable'}
         for task in ('Exploration', 'MemoryScrolls'):
             data = self.request('schema', config='oas1', task=task)['data']['groups']
-            limits = {'limit_time', 'minions_cnt'} & {f['name'] for f in data['exploration_config']}
+            limits = exploration_limits & {f['name'] for f in data['exploration_config']}
             if task == 'MemoryScrolls':
                 self.assertFalse(limits)
                 self.assertIn('scrolls_limit_minutes', {f['name'] for f in data['scrolls']})
             else:
-                self.assertEqual(limits, {'limit_time', 'minions_cnt'})
+                self.assertEqual(limits, exploration_limits)
                 self.assertNotIn('scrolls', data)
         result = self.request('set', config='oas1', task='MemoryScrolls', group='scrolls',
                               argument='scrolls_limit_minutes', value=120)
@@ -181,6 +185,27 @@ class Script:
         groups = self.request('schema', config='oas1', task='MemoryScrolls')['data']['groups']
         self.assertNotIn('invite_config', groups)
         self.assertIn('invite_config', self.request('schema', config='oas1', task='Exploration')['data']['groups'])
+
+    def test_limits_save_independently_and_preserve_existing_values(self):
+        def settings():
+            result = self.request('schema', config='legacy', task='Orochi')
+            self.assertTrue(result['ok'], result)
+            return {field['name']: field['value'] for field in result['data']['groups']['orochi_config']}
+
+        before = settings()
+        self.assertIs(before['limit_time_enable'], True)
+        self.assertIs(before['limit_count_enable'], True)
+        for flag in ('limit_time_enable', 'limit_count_enable'):
+            with self.subTest(flag=flag):
+                result = self.request('set', config='legacy', task='Orochi', group='orochi_config',
+                                      argument=flag, value=False)
+                self.assertTrue(result['ok'], result)
+                expected = dict(before)
+                expected[flag] = False
+                self.assertEqual(settings(), expected)
+                result = self.request('set', config='legacy', task='Orochi', group='orochi_config',
+                                      argument=flag, value=True)
+                self.assertTrue(result['ok'], result)
 
     def test_enabled_task_list_reads_saved_switches_including_stopped_tasks(self):
         before = self.request('schema', config='oas1', task='Orochi')['data']['task_switches']['Orochi']
@@ -270,7 +295,7 @@ class Script:
         template_path = self.fixture / 'config/template.json'
         template_content = template_path.read_bytes()
         template = json.loads(template_content)
-        template['restart'].pop('scheduler')
+        template['restart']['scheduler'] = {'enable': True}
         template['exploration']['scheduler']['enable'] = True
         template['daily_trifles'] = {'scheduler': {'enable': True}}
         template_content_for_create = json.dumps(template).encode('utf-8')
@@ -282,11 +307,11 @@ class Script:
         schema = self.request('schema', config=name, task='Script')
         self.assertTrue(schema['ok'], schema)
         self.assertTrue(schema['data']['desktop_enabled'])
-        self.assertIn('Restart', schema['data']['task_switches'])
+        self.assertNotIn('Restart', schema['data']['task_switches'])
         self.assertFalse(any(schema['data']['task_switches'].values()))
         self.assertEqual(template_path.read_bytes(), template_content_for_create)
         saved = json.loads((self.fixture / f'config/{name}.json').read_text('utf-8'))
-        self.assertIs(saved['restart']['scheduler']['enable'], False)
+        self.assertNotIn('scheduler', saved['restart'])
         self.assertIs(saved['exploration']['scheduler']['enable'], False)
         self.assertEqual(saved['config_name'], name)
         self.assertNotIn('daily_trifles', saved)
@@ -305,9 +330,20 @@ class Script:
                 'desktop': {'enable': False, 'window_target': 'previous target'},
                 'device': {'screenshot_method': 'nemu_ipc', 'control_method': 'minitouch'},
                 'optimization': {'close_emulator_wait_duration': '00:15:00', 'emulator_startup_lead_time': '00:03:00'},
+                'error': {'notify_enable': True, 'notify_config': 'provider: null', 'screenshot_length': 2},
             },
             'guild_activity_monitor': {
                 'scheduler': {'enable': True, 'next_run': '2023-01-01 00:00:00'},
+            },
+            'global_game': {
+                'team_flow': {'enable': True, 'broker': 'example.invalid'},
+                'emergency': {'home_client_clear': False},
+            },
+            'memory_scrolls': {'memory_scrolls_config': {'notification_95': True}},
+            'restart': {
+                'scheduler': {'enable': True},
+                'harvest_config': {'enable': False, 'enable_mail': False, 'enable_sign': False},
+                'login_character_config': {'character': '原角色'},
             },
             'hyakkiyakou': {
                 'scheduler': {'enable': True, 'priority': 3},
@@ -322,6 +358,29 @@ class Script:
         self.assertTrue(schema['task_switches']['Hyakkiyakou'])
         self.assertNotIn('GuildActivityMonitor', schema['task_switches'])
         self.assertNotIn('device', schema['groups'])
+        error_fields = {field['name'] for field in schema['groups']['error']}
+        self.assertIn('screenshot_length', error_fields)
+        self.assertTrue(error_fields.isdisjoint({'notify_enable', 'notify_config'}))
+        schema = self.request('schema', config=name, task='GlobalGame')['data']
+        self.assertNotIn('team_flow', schema['groups'])
+        self.assertEqual({field['name']: field['value'] for field in schema['groups']['harvest_config']},
+                         {'enable': False, 'enable_courtyard_affairs': True, 'enable_mail': False})
+        self.assertEqual(schema['groups']['login_character_config'][0]['value'], '原角色')
+        self.assertNotIn('Restart', schema['task_switches'])
+        self.assertFalse(self.request('start', config=name, task='Restart')['ok'])
+        copied = self.request('copy', config=name, new_name='legacy_desktop_copy')
+        self.assertTrue(copied['ok'], copied)
+        copied_path = self.fixture / 'config/legacy_desktop_copy.json'
+        self.addCleanup(copied_path.unlink)
+        copied_data = json.loads(copied_path.read_text('utf-8'))
+        self.assertEqual(copied_data['global_game'], {'emergency': {'home_client_clear': False}})
+        self.assertEqual(copied_data['script']['error'], {'screenshot_length': 2})
+        self.assertEqual(copied_data['memory_scrolls']['memory_scrolls_config'], {})
+        self.assertNotIn('scheduler', copied_data['restart'])
+        self.assertEqual(copied_data['restart']['harvest_config'], {'enable': False, 'enable_mail': False})
+        result = self.request('set', config=name, task='GlobalGame',
+                              group='harvest_config', argument='enable_mail', value=True)
+        self.assertTrue(result['ok'], result)
         for task, group, field, value in (
             ('Script', 'desktop', 'enable', False),
             ('Hyakkiyakou', 'debug_config', 'hya_control_method', 'minitouch'),
@@ -343,6 +402,14 @@ class Script:
         self.assertEqual(optimization['close_client_wait_duration'], '00:15:00')
         self.assertEqual(optimization['client_startup_lead_time'], '00:03:00')
         self.assertNotIn('guild_activity_monitor', saved)
+        self.assertNotIn('team_flow', saved['global_game'])
+        self.assertFalse(saved['global_game']['emergency']['home_client_clear'])
+        self.assertEqual(saved['script']['error']['screenshot_length'], 2)
+        self.assertNotIn('notify_enable', saved['script']['error'])
+        self.assertNotIn('notify_config', saved['script']['error'])
+        self.assertNotIn('notification_95', saved['memory_scrolls']['memory_scrolls_config'])
+        self.assertTrue(saved['restart']['harvest_config']['enable_mail'])
+        self.assertEqual(saved['restart']['login_character_config']['character'], '原角色')
         hya = saved['hyakkiyakou']
         self.assertEqual(hya['scheduler'], {'enable': True})
         self.assertNotIn('hya_screenshot_method', hya['debug_config'])
@@ -693,10 +760,10 @@ PumpMessages()
         self.assertTrue(self.request('create', config='my-script')['ok'])
         schema = self.request('schema', config='my-script', task='Script')
         self.assertTrue(schema['ok'], schema)
-        self.assertIn('Restart', schema['data']['task_switches'])
+        self.assertNotIn('Restart', schema['data']['task_switches'])
         self.assertFalse(any(schema['data']['task_switches'].values()))
         saved = json.loads((self.fixture / 'config/my-script.json').read_text('utf-8'))
-        self.assertIs(saved['restart']['scheduler']['enable'], False)
+        self.assertNotIn('scheduler', saved['restart'])
         self.assertEqual(template.read_bytes(), content)
 
     def test_bad_request_does_not_crash_worker(self):

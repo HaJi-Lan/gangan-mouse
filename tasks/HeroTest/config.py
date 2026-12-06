@@ -32,8 +32,10 @@ class HeroTestConfig(BaseModel):
     )
     skill_mode: SkillMode = Field(default=SkillMode.PVE, description="技能本技能偏向\n藤原道长使用攻略高配阵容,需自己配置好技能和祝福")
     # 限制时间
+    limit_time_enable: bool = Field(default=True, description='limit_time_enable_help')
     limit_time: Time = Field(default=Time(minute=30), description="limit_time_help")
     # 限制次数
+    limit_count_enable: bool = Field(default=True, description='limit_count_enable_help')
     limit_count: int = Field(default=100, description="limit_count_help")
     # 是否开启经验加成
     exp_50_buff_enable_help: bool = Field(default=False, description="打开经验50%加成")

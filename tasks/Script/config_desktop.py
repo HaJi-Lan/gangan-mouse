@@ -19,6 +19,3 @@ class Desktop(BaseModel):
     # 自定义窗口标题：绑定时改窗口标题，仅用于多开时在任务栏区分实例。
     # 留空 = 不改；识别与点击不依赖标题
     window_title: str = Field(default='', description='window_title_help')
-    # Restart 遇到桌面客户端时，窗口存在也强制重启（杀进程重拉）
-    restart_when_window_exists: bool = Field(
-        default=False, description='restart_when_window_exists_help')

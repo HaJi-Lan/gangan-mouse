@@ -1,10 +1,7 @@
 # This Python file uses the following encoding: utf-8
 # @author runhey
 # github https://github.com/runhey
-from pydantic import BaseModel, ValidationError, validator, Field
-from tasks.Component.config_base import MultiLine
-
-from module.logger import logger
+from pydantic import BaseModel, Field
 
 
 class Error(BaseModel):
@@ -19,8 +16,5 @@ class Error(BaseModel):
         description='',
         ge=1,
     )
-    notify_enable: bool = Field(default=False,
-                                description='')
-    notify_config: MultiLine = Field(default='provider: null', description='notify_config_help')
 
 

@@ -95,7 +95,8 @@ class NativeTask:
         elif op == 'close_buff':
             self.close_buff()
         elif op == 'battle_limits':
-            self.limit_time = timedelta(seconds=action['seconds'])
+            seconds = action['seconds']
+            self.limit_time = timedelta(seconds=seconds) if seconds is not None else None
         elif op == 'battle_progress':
             return dict(count=self.current_count, elapsed_seconds=(datetime.now() - self.start_time).total_seconds())
         elif op == 'check_lock':
@@ -155,11 +156,10 @@ class NativeTask:
 
 def battle_settings(task, config, stage, mode):
     task._native_battle_config = config.general_battle_config
-    duration = mode.limit_time
     return dict(
         stage=stage,
-        limit_seconds=duration.hour * 3600 + duration.minute * 60 + duration.second,
-        limit_count=mode.limit_count,
+        limit_seconds=enabled_limit_seconds(mode, mode.limit_time),
+        limit_count=mode.limit_count if mode.limit_count_enable else None,
         lock_team=config.general_battle_config.lock_team_enable,
         soul=config.switch_soul_config.model_dump(),
     )
@@ -169,6 +169,10 @@ def duration_seconds(duration):
     if isinstance(duration, timedelta):
         return duration.total_seconds()
     return duration.hour * 3600 + duration.minute * 60 + duration.second
+
+
+def enabled_limit_seconds(mode, duration):
+    return duration_seconds(duration) if mode.limit_time_enable and duration is not None else None
 
 
 class DungeonTask(NativeTask):
@@ -188,7 +192,8 @@ class DungeonTask(NativeTask):
         return dict(role=mode.user_status, souls=[getattr(config, key).model_dump() for key in presets],
                     lock=config.general_battle_config.lock_team_enable,
                     buff=self.native_command == 'EvoZone' and mode.soul_buff_enable,
-                    count=mode.limit_count, seconds=duration_seconds(mode.limit_time))
+                    count=mode.limit_count if mode.limit_count_enable else None,
+                    seconds=enabled_limit_seconds(mode, mode.limit_time))
 
     def _native_action(self, action):
         if action['op'] != 'dungeon':
@@ -199,8 +204,9 @@ class DungeonTask(NativeTask):
         invite = self._dungeon_config.invite_config
         if op == 'set_limits':
             self.current_count = 0
-            self.limit_count = mode.limit_count
-            self.limit_time = timedelta(seconds=duration_seconds(mode.limit_time))
+            self.limit_count = mode.limit_count if mode.limit_count_enable else None
+            seconds = enabled_limit_seconds(mode, mode.limit_time)
+            self.limit_time = timedelta(seconds=seconds) if seconds is not None else None
         elif op == 'enter':
             method = {
                 'FallenSun': 'fallen_sun_enter',
@@ -285,8 +291,10 @@ class DungeonTask(NativeTask):
 
 class MoonSeaTask(NativeTask):
     def _native_settings(self):
+        mode = self._conf
         return dict(soul=self._config.switch_soul_config.model_dump(),
-                    count=self._conf.limit_count, seconds=duration_seconds(self._conf.limit_time))
+                    count=mode.limit_count if mode.limit_count_enable else None,
+                    seconds=enabled_limit_seconds(mode, mode.limit_time))
 
     def _native_action(self, action):
         if action['op'] != 'moon_sea':
@@ -334,23 +342,25 @@ class FarmingTask(NativeTask):
         if self.native_command == 'HeroTest':
             self.conf = self.config.hero_test
             mode = self.conf.herotest
-            self.limit_time = None if mode.limit_time is None else timedelta(seconds=duration_seconds(mode.limit_time))
-            self.limit_count = mode.limit_count
+            seconds = enabled_limit_seconds(mode, mode.limit_time)
+            self.limit_time = timedelta(seconds=seconds) if seconds is not None else None
+            self.limit_count = mode.limit_count if mode.limit_count_enable else None
             self._native_battle_config = self.conf.general_battle
-            return dict(count=self.limit_count,
-                        seconds=self.limit_time.total_seconds() if self.limit_time is not None else None)
+            return dict(count=self.limit_count, seconds=seconds)
         if self.native_command == 'Hyakkiyakou':
             mode = self._config.hyakkiyakou_config
-            self.limit_count = mode.hya_limit_count
-            self.limit_time = timedelta(seconds=duration_seconds(mode.hya_limit_time))
-            return dict(count=self.limit_count, seconds=self.limit_time.total_seconds())
+            seconds = enabled_limit_seconds(mode, mode.hya_limit_time)
+            self.limit_count = mode.hya_limit_count if mode.limit_count_enable else None
+            self.limit_time = timedelta(seconds=seconds) if seconds is not None else None
+            return dict(count=self.limit_count, seconds=seconds)
         from tasks.BondlingFairyland.config import BondlingClass, BondlingMode
         self._native_bondling = self.config.bondling_fairyland
         mode = self._native_bondling.bondling_config
         return dict(role=mode.user_status, search_only=mode.bondling_mode == BondlingMode.MODE1,
                     use_stone=mode.bondling_stone_enable, allow_search=mode.bondling_search_enable,
                     money_limit=mode.limit_num if mode.check_enable else None,
-                    limit=mode.limit_count, stone_index=BondlingClass.get_index(mode.bondling_stone_class))
+                    limit=mode.limit_count if mode.limit_count_enable else None,
+                    stone_index=BondlingClass.get_index(mode.bondling_stone_class))
 
     def _native_action(self, action):
         if action['op'] != 'farming':
@@ -377,8 +387,7 @@ class FarmingTask(NativeTask):
         elif op == 'hyakki_one':
             self.one()
         elif op == 'hyakki_progress':
-            logger.info(f"count: {step['count']}/{self.limit_count}")
-            logger.info(f'time: {(datetime.now() - self.start_time).total_seconds():.1f}s/{self.limit_time.total_seconds()}s')
+            self.log_round_progress(step['count'])
         else:
             raise ValueError(f'Unknown farming operation: {op}')
         return None
@@ -622,7 +631,8 @@ def load_native_task(command, executable, features, original_load, name, path):
                     return None
                 if action['op'] == 'battle_progress':
                     progress = super()._native_action(action)
-                    progress.update(limit_count=self.limit_count, limit_seconds=self.limit_time.total_seconds())
+                    seconds = self.limit_time.total_seconds() if self.limit_time is not None else None
+                    progress.update(limit_count=self.limit_count, limit_seconds=seconds)
                     return progress
                 if action['op'] != 'orochi':
                     return super()._native_action(action)
@@ -640,9 +650,9 @@ def load_native_task(command, executable, features, original_load, name, path):
                     self.orochi_switch_soul()
                     mode = self.config.orochi.orochi_config
                     self.current_count = 0
-                    self.limit_count = mode.limit_count
-                    duration = mode.limit_time
-                    self.limit_time = timedelta(hours=duration.hour, minutes=duration.minute, seconds=duration.second)
+                    self.limit_count = mode.limit_count if mode.limit_count_enable else None
+                    seconds = enabled_limit_seconds(mode, mode.limit_time)
+                    self.limit_time = timedelta(seconds=seconds) if seconds is not None else None
                 elif op == 'in_battle':
                     return bool(self.is_in_battle(step['screenshot']))
                 elif op == 'set_soul_buff':
@@ -730,7 +740,7 @@ def load_native_task(command, executable, features, original_load, name, path):
 
         class ScriptTask(GuildTask, module.ScriptTask):
             _native_module = module
-    elif 'activities' in features and command in ('ActivityShikigami', 'MetaDemon', 'FrogBoss', 'Restart'):
+    elif 'activities' in features and command in ('ActivityShikigami', 'MetaDemon', 'FrogBoss'):
         from native_activities import ActivityTask
 
         module = original_load(name, path)

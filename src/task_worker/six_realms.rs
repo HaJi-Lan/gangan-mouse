@@ -5,8 +5,8 @@ use std::io::{BufRead, Write};
 #[derive(Deserialize)]
 struct Settings {
     soul: SoulSettings,
-    count: i64,
-    seconds: f64,
+    count: Option<i64>,
+    seconds: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -34,12 +34,12 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     io.switch_soul(settings.soul, true)?;
     io.call::<()>(Action::Goto { page: "six_gates" })?;
     for completed in 0.. {
-        if completed >= settings.count {
+        if settings.count.is_some_and(|limit| completed >= limit) {
             io.log("info", "Run out of count, exit")?;
             break;
         }
         let progress: BattleProgress = io.call(Action::BattleProgress)?;
-        if progress.elapsed_seconds >= settings.seconds {
+        if settings.seconds.is_some_and(|limit| progress.elapsed_seconds >= limit) {
             io.log("info", "Run out of time, exit")?;
             break;
         }

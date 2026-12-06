@@ -124,7 +124,7 @@ class StateMachine(BaseTask):
             logger.info(f"Climb type {self.climb_type} time out")
             raise LimitTimeOut
         # 次数达到限制
-        if get_count(self) >= get_limit(self):
+        if self.conf.general_climb.limit_count_enable and get_count(self) >= get_limit(self):
             logger.info(f"Climb type {self.climb_type} count limit reached")
             raise LimitCountOut
 
@@ -149,7 +149,8 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
     """
 
     def run(self) -> None:
-        self.limit_time: timedelta = self.conf.general_climb.limit_time_v
+        climb = self.conf.general_climb
+        self.limit_time = climb.limit_time_v if climb.limit_time_enable else None
         #
         for climb_type in self.conf.general_climb.run_sequence_v:
             # 进入到活动的主页面，不是具体的战斗页面

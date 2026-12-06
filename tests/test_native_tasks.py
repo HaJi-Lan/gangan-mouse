@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 PRIORITY_WORKFLOWS = r'''
 from collections import deque
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -57,11 +57,29 @@ def execute(task, **schedule):
 
 
 try:
-    task = task_for('Sougenbi')
-    task.appear = lambda rule, **_: rule in (task.I_S_CHECK_SOUGENBI, task.I_S_FIRE_FOOLERY, task.I_CHECK_EXPLORATION)
-    task.O_S_FOOLERY = SimpleNamespace(ocr=Mock(return_value=0))
-    execute(task, success=True, finish=True)
-    task.O_S_FOOLERY.ocr.assert_called_once()
+    mode = model.sougenbi.sougenbi_config
+    mode.limit_time = time(minute=1)
+    mode.limit_count = 2
+    for time_enabled, count_enabled, expired, count_reached, ticket_reads in (
+        (True, False, False, True, 1),
+        (True, False, True, False, 0),
+        (False, True, True, False, 1),
+        (False, True, False, True, 0),
+        (True, True, False, True, 0),
+        (True, True, True, False, 0),
+        (False, False, True, True, 1),
+    ):
+        mode.limit_time_enable = time_enabled
+        mode.limit_count_enable = count_enabled
+        task = task_for('Sougenbi')
+        if expired:
+            task.start_time -= timedelta(minutes=2)
+        if count_reached:
+            task.current_count = mode.limit_count
+        task.appear = lambda rule, **_: rule in (task.I_S_CHECK_SOUGENBI, task.I_S_FIRE_FOOLERY, task.I_CHECK_EXPLORATION)
+        task.O_S_FOOLERY = SimpleNamespace(ocr=Mock(return_value=0))
+        execute(task, success=True, finish=True)
+        assert task.O_S_FOOLERY.ocr.call_count == ticket_reads
 
     from tasks.GoryouRealm.config import GoryouClass
     model.goryou_realm.goryou_config.goryou_class = GoryouClass.Dark_Hakuzousu
@@ -312,7 +330,7 @@ from unittest.mock import Mock, call, patch
 import script
 from module.atom.click import RuleClick
 from module.config.config_model import ConfigModel
-from module.exception import GameNotRunningError, TaskEnd
+from module.exception import TaskEnd
 from native_backend import NativeClient
 from task_policy import install_runtime_policy
 
@@ -519,29 +537,6 @@ try:
     task.appear_then_click.assert_called_once_with(task.I_BET_SUCCESS_BOX, interval=1.0)
     task.set_next_run.assert_not_called()
 
-    task = task_for('Restart')
-    task.device.desktop_window_exists.return_value = True
-    task.device.desktop_window_is_own_launch.return_value = True
-    task.device.desktop_stop_client.return_value = True
-    task.device.app_start.side_effect = [GameNotRunningError('first attempt'), None]
-    task.app_handle_login = Mock()
-    model.script.desktop.restart_when_window_exists = True
-    task.device.desktop_window_target.return_value = ''
-    run(task)
-    task.set_next_run.assert_not_called()
-    assert task.device.app_start.call_count == 2
-    task.device.desktop_stop_client.assert_called_once()
-    task.app_handle_login.assert_called_once()
-
-    task = task_for('Restart')
-    task.device.desktop_window_target.return_value = 'bound'
-    task.device.app_is_running.return_value = True
-    task.app_handle_login = Mock()
-    run(task)
-    task.app_handle_login.assert_called_once()
-    task.device.app_stop.assert_not_called()
-    task.device.desktop_stop_client.assert_not_called()
-    task.set_next_run.assert_not_called()
 finally:
     client.close()
 '''
@@ -552,7 +547,7 @@ class NativeTaskTests(unittest.TestCase):
     def test_priority_workflows_and_scrolls_transitions(self):
         self.run_workflows(PRIORITY_WORKFLOWS)
 
-    def test_guild_activities_and_restart(self):
+    def test_guild_activities(self):
         self.run_workflows(GUILD_AND_ACTIVITIES)
 
     def run_workflows(self, workflows):

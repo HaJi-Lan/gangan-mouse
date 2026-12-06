@@ -15,8 +15,8 @@ enum Stage {
 #[derive(Deserialize)]
 struct Settings {
     stage: Stage,
-    limit_seconds: u32,
-    limit_count: i64,
+    limit_seconds: Option<u32>,
+    limit_count: Option<i64>,
     lock_team: bool,
     buff_enable: bool,
     buffs: [bool; 4],
@@ -59,11 +59,11 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
             continue;
         }
         let progress: BattleProgress = io.call(Action::BattleProgress)?;
-        if progress.count >= settings.limit_count {
+        if settings.limit_count.is_some_and(|limit| progress.count >= limit) {
             io.log("info", "Sougenbi count limit out")?;
             break;
         }
-        if progress.elapsed_seconds >= f64::from(settings.limit_seconds) {
+        if settings.limit_seconds.is_some_and(|limit| progress.elapsed_seconds >= f64::from(limit)) {
             io.log("info", "Sougenbi time limit out")?;
             break;
         }

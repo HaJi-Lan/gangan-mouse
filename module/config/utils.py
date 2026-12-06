@@ -36,7 +36,26 @@ def remove_legacy_schedule(data: dict) -> bool:
     return changed
 
 
-def migrate_legacy_schedule(path) -> bool:
+def remove_legacy_restart_settings(data: dict) -> bool:
+    restart = data.get('restart')
+    script = data.get('script')
+    harvest = restart.get('harvest_config') if isinstance(restart, dict) else None
+    desktop = script.get('desktop') if isinstance(script, dict) else None
+    changed = False
+    for settings, fields in (
+        (restart, ('scheduler',)),
+        (harvest, ('enable_jade', 'enable_sign', 'enable_sign_999', 'enable_soul', 'enable_ap')),
+        (desktop, ('restart_when_window_exists',)),
+    ):
+        if isinstance(settings, dict):
+            for field in fields:
+                if field in settings:
+                    del settings[field]
+                    changed = True
+    return changed
+
+
+def migrate_legacy_config(path) -> bool:
     if not path.is_file() or path.is_symlink():
         return False
     with FileLock(f'{path}.lock', timeout=5):
@@ -44,7 +63,11 @@ def migrate_legacy_schedule(path) -> bool:
             data = json.loads(path.read_text(encoding='utf-8'))
         except FileNotFoundError:
             return False
-        if not isinstance(data, dict) or not remove_legacy_schedule(data):
+        if not isinstance(data, dict):
+            return False
+        schedule_removed = remove_legacy_schedule(data)
+        restart_removed = remove_legacy_restart_settings(data)
+        if not (schedule_removed or restart_removed):
             return False
         with atomic_write(path, overwrite=True, encoding='utf-8', newline='') as file:
             json.dump(data, file, indent=2, ensure_ascii=False)

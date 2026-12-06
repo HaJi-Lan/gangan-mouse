@@ -9,6 +9,7 @@ import cv2
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tasks.Exploration.base import BaseExploration, Scene
+from tasks.Exploration.config import ExplorationConfig
 from tasks.Component.GeneralBattle.general_battle import GeneralBattle
 
 
@@ -19,7 +20,7 @@ class ExplorationBattleTests(unittest.TestCase):
         task.minions_cnt = 1
         task.start_time = datetime.now()
         task.limit_time = timedelta(minutes=1)
-        task.__dict__['_config'] = NS(scrolls=NS(), exploration_config=NS(minions_cnt=1))
+        task.__dict__['_config'] = NS(scrolls=NS(), exploration_config=ExplorationConfig(minions_cnt=1))
         task.activate_realm_raid = Mock()
         self.assertTrue(task.check_exit())
         task.minions_cnt = 0

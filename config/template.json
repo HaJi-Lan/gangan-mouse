@@ -11,16 +11,13 @@
       "profile_dir": "",
       "window_target": "",
       "window_pos": "",
-      "window_title": "",
-      "restart_when_window_exists": false
+      "window_title": ""
     },
     "error": {
       "handle_error": true,
       "error_repeated": false,
       "save_error": true,
-      "screenshot_length": 1,
-      "notify_enable": false,
-      "notify_config": "provider: null"
+      "screenshot_length": 1
     },
     "optimization": {
       "screenshot_interval": 0.3,
@@ -33,17 +30,10 @@
     }
   },
   "restart": {
-    "scheduler": {
-      "enable": false
-    },
     "harvest_config": {
       "enable": true,
-      "enable_jade": true,
-      "enable_sign": true,
-      "enable_sign_999": true,
-      "enable_mail": true,
-      "enable_soul": true,
-      "enable_ap": true
+      "enable_courtyard_affairs": true,
+      "enable_mail": true
     },
     "login_character_config": {
       "character": ""
@@ -64,15 +54,6 @@
       "costume_sign_type": "costume_sign_default",
       "costume_battle_type": "costume_battle_default",
       "costume_battle_scene_type": "costume_battle_scene_default"
-    },
-    "team_flow": {
-      "enable": false,
-      "broker": "",
-      "port": 8883,
-      "transport": "TCP",
-      "ca": "",
-      "username": "",
-      "password": ""
     }
   },
   "realm_raid": {
@@ -109,7 +90,9 @@
       "enable": false
     },
     "raid_config": {
+      "limit_time_enable": true,
       "limit_time": "00:30:00",
+      "limit_count_enable": true,
       "limit_count": 50,
       "next_ryoutoppa_time": "07:00:00",
       "skip_difficult": true,
@@ -172,7 +155,9 @@
       "buff_exp_50_click": false,
       "buff_exp_100_click": false,
       "user_status": "alone",
+      "limit_time_enable": true,
       "limit_time": "00:30:00",
+      "limit_count_enable": true,
       "minions_cnt": "30",
       "exploration_level": "第二十八章",
       "auto_rotate": "不",
@@ -213,7 +198,9 @@
     "orochi_config": {
       "user_status": "leader",
       "layer": "悲鸣",
+      "limit_time_enable": true,
       "limit_time": "00:30:00",
+      "limit_count_enable": true,
       "limit_count": 30,
       "soul_buff_enable": false
     },
@@ -253,7 +240,9 @@
     },
     "sougenbi_config": {
       "sougenbi_class": "痴",
+      "limit_time_enable": true,
       "limit_time": "00:30:00",
+      "limit_count_enable": true,
       "limit_count": 30,
       "buff_enable": false,
       "buff_gold_50_click": false,
@@ -285,7 +274,9 @@
     "fallen_sun_config": {
       "user_status": "leader",
       "layer": "叁层",
+      "limit_time_enable": true,
       "limit_time": "00:30:00",
+      "limit_count_enable": true,
       "limit_count": 50
     },
     "invite_config": {
@@ -320,7 +311,9 @@
     "eternity_sea_config": {
       "user_status": "leader",
       "layer": "肆层",
+      "limit_time_enable": true,
       "limit_time": "00:30:00",
+      "limit_count_enable": true,
       "limit_count": 30
     },
     "general_battle_config": {
@@ -374,7 +367,9 @@
       "team_name": ""
     },
     "six_realms_gate": {
+      "limit_time_enable": true,
       "limit_time": "00:30:00",
+      "limit_count_enable": true,
       "limit_count": 1
     }
   },
@@ -383,7 +378,9 @@
       "enable": false
     },
     "general_climb": {
+      "limit_time_enable": true,
       "limit_time": "00:30:00",
+      "limit_count_enable": true,
       "pass_limit": 50,
       "ap_limit": 300,
       "boss_limit": 20,
@@ -458,7 +455,9 @@
     "bondling_config": {
       "user_status": "alone",
       "bondling_mode": "mode_1",
+      "limit_time_enable": true,
       "limit_time": "00:30:00",
+      "limit_count_enable": true,
       "limit_count": 30,
       "bondling_stone_enable": false,
       "bondling_stone_class": "镇墓兽"
@@ -499,7 +498,9 @@
       "user_status": "leader",
       "kirin_type": "雷麒麟",
       "layer": "拾层",
+      "limit_time_enable": true,
       "limit_time": "00:30:00",
+      "limit_count_enable": true,
       "limit_count": 30,
       "soul_buff_enable": false
     },
@@ -533,7 +534,9 @@
       "enable": false
     },
     "goryou_config": {
+      "limit_time_enable": true,
       "limit_time": "00:30:00",
+      "limit_count_enable": true,
       "limit_count": 30,
       "goryou_class": "随机"
     },
@@ -559,7 +562,9 @@
       "enable": false
     },
     "hyakkiyakou_config": {
+      "limit_time_enable": true,
       "hya_limit_time": "00:20:00",
+      "limit_count_enable": true,
       "hya_limit_count": 10,
       "hya_invite_friend": false,
       "hya_auto_bean": false,
@@ -591,7 +596,9 @@
     },
     "herotest": {
       "layer": "鬼兵演武",
+      "limit_time_enable": true,
       "limit_time": "00:30:00",
+      "limit_count_enable": true,
       "limit_count": 100,
       "exp_50_buff_enable_help": false,
       "exp_100_buff_enable_help": false
@@ -621,8 +628,7 @@
       "auto_contribute_memoryscrolls": true,
       "double_scrolls": "默认绘卷一",
       "scroll_number": "卷一",
-      "auto_close_exploration": false,
-      "notification_95": false
+      "auto_close_exploration": false
     },
     "memory_scrolls_finish": {
       "auto_finish_exploration": false,

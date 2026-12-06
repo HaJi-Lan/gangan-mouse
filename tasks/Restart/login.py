@@ -11,7 +11,7 @@ from tasks.Component.GeneralBuff.assets import GeneralBuffAssets
 from tasks.base_task import BaseTask
 import time
 
-# 登录期间 MPay 弹窗「关掉又重弹」的容忍上限，超过说明回车已走不出去，交 Restart 重建
+# 限制登录期间 MPay 弹窗被反复关闭的次数，避免一直留在登录页。
 DESKTOP_MPAY_CLOSE_LIMIT = 5
 
 

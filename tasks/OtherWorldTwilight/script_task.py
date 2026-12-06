@@ -71,11 +71,11 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralRoom, GameUi, SwitchSoul, 
             # 区别在于，失败的话不会出现那个勾选默认邀请的框
             if self.check_and_invite(self.conf.invite_config.default_invite):
                 continue
-            if self.current_count >= self.conf.other_world_twilight_config.limit_count:
+            if self.conf.other_world_twilight_config.limit_count_enable and self.current_count >= self.conf.other_world_twilight_config.limit_count:
                 if self.is_in_room():
                     logger.info('Count limit out')
                     break
-            if datetime.now() - self.start_time >= self.conf.other_world_twilight_config.limit_time_v:
+            if self.conf.other_world_twilight_config.limit_time_enable and datetime.now() - self.start_time >= self.conf.other_world_twilight_config.limit_time_v:
                 if self.is_in_room():
                     logger.info('Time limit out')
                     break
@@ -118,10 +118,10 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralRoom, GameUi, SwitchSoul, 
         self.device.stuck_record_add('BATTLE_STATUS_S')
         while 1:
             self.screenshot()
-            if self.current_count >= self.conf.other_world_twilight_config.limit_count:
+            if self.conf.other_world_twilight_config.limit_count_enable and self.current_count >= self.conf.other_world_twilight_config.limit_count:
                 logger.info('Count limit out')
                 break
-            if datetime.now() - self.start_time >= self.conf.other_world_twilight_config.limit_time_v:
+            if self.conf.other_world_twilight_config.limit_time_enable and datetime.now() - self.start_time >= self.conf.other_world_twilight_config.limit_time_v:
                 logger.info('Time limit out')
                 break
             if self.check_then_accept():
@@ -151,10 +151,10 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralRoom, GameUi, SwitchSoul, 
         self.check_lock(self.conf.general_battle_config.lock_team_enable, self.I_OWT_LOCK, self.I_OWT_UNLOCK)
         unknown_page_timer = Timer(10)
         while 1:
-            if self.current_count >= self.conf.other_world_twilight_config.limit_count:
+            if self.conf.other_world_twilight_config.limit_count_enable and self.current_count >= self.conf.other_world_twilight_config.limit_count:
                 logger.info('Count limit out')
                 break
-            if datetime.now() - self.start_time >= self.conf.other_world_twilight_config.limit_time_v:
+            if self.conf.other_world_twilight_config.limit_time_enable and datetime.now() - self.start_time >= self.conf.other_world_twilight_config.limit_time_v:
                 logger.info('Time limit out')
                 break
             self.screenshot()

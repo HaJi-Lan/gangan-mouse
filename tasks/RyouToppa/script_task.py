@@ -166,10 +166,10 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RyouToppaAssets):
                 logger.info("We have no chance to attack. Try again after 1 hour.")
                 success = False
                 break
-            if self.current_count >= ryou_config.raid_config.limit_count:
+            if ryou_config.raid_config.limit_count_enable and self.current_count >= ryou_config.raid_config.limit_count:
                 logger.warning("We have attacked the limit count.")
                 break
-            if datetime.now() >= self.start_time + time_delta:
+            if ryou_config.raid_config.limit_time_enable and datetime.now() >= self.start_time + time_delta:
                 logger.warning("We have attacked the limit time.")
                 break
             # 进攻

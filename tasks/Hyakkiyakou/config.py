@@ -17,7 +17,9 @@ class InferenceEngine(str, Enum):
 
 
 class HyakkiyakouConfig(ConfigBase):
+    limit_time_enable: bool = Field(default=True, description='limit_time_enable_help')
     hya_limit_time: Time = Field(default=Time(minute=20), description='hya_limit_time_help')
+    limit_count_enable: bool = Field(default=True, description='limit_count_enable_help')
     hya_limit_count: int = Field(default=10, description='hya_limit_count_help')
     hya_invite_friend: bool = Field(default=False, description='hya_invite_friend_help')
     hya_onmyoji: Onmyoji = Field(default=Onmyoji.KAGURA, description='切换阴阳师')

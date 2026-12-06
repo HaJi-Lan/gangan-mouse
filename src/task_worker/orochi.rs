@@ -89,13 +89,13 @@ fn limit<R: BufRead, W: Write>(io: &mut TaskIo<R, W>, room_required: bool) -> Re
     struct Progress {
         #[serde(flatten)]
         progress: BattleProgress,
-        limit_count: i64,
-        limit_seconds: f64,
+        limit_count: Option<i64>,
+        limit_seconds: Option<f64>,
     }
     let status: Progress = io.call(Action::BattleProgress)?;
     for (reached, message) in [
-        (status.progress.count >= status.limit_count, "Orochi count limit out"),
-        (status.progress.elapsed_seconds >= status.limit_seconds, "Orochi time limit out"),
+        (status.limit_count.is_some_and(|limit| status.progress.count >= limit), "Orochi count limit out"),
+        (status.limit_seconds.is_some_and(|limit| status.progress.elapsed_seconds >= limit), "Orochi time limit out"),
     ] {
         if reached && (!room_required || step::<bool, _, _>(io, Step::InRoom)?) {
             io.log("info", message)?;

@@ -14,7 +14,6 @@ from cached_property import cached_property
 from module.base.utils import load_module
 from module.exception import GameNotRunningError, RequestHumanTakeover, TaskEnd
 from module.logger import logger
-from module.server.i18n import I18n
 
 if TYPE_CHECKING:
     from module.config.config import Config
@@ -92,13 +91,9 @@ class Script:
             device = self.device
             device.stuck_record_clear()
             device.click_record_clear()
-            if command != 'Restart' and not device.app_is_running():
+            if not device.app_is_running():
                 raise GameNotRunningError('请先登录游戏，再手动执行任务')
-            try:
-                device.screenshot()
-            except GameNotRunningError:
-                if command != 'Restart':
-                    raise
+            device.screenshot()
             module_name = 'script_task'
             module_path = Path.cwd() / 'tasks' / command / (module_name + '.py')
             logger.info(f'module_path: {module_path}, module_name: {module_name}')
@@ -117,8 +112,5 @@ class Script:
                 image = getattr(self.device, 'image', None)
                 if image is not None and PostDiagnotor().handle(error, command, image) == AnalyzeType.SoulOverflow:
                     logger.warning('御魂已满，请手动执行御魂整理或清理背包')
-            self.config.notifier.push(
-                title=f'{I18n.trans_zh_cn(command)}{command}',
-                content=f'<{self.config_name}> {type(error).__name__}')
             return False
         return True

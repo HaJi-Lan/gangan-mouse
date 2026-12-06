@@ -26,8 +26,8 @@ struct Settings {
     souls: Vec<SoulSettings>,
     lock: bool,
     buff: bool,
-    count: i64,
-    seconds: f64,
+    count: Option<i64>,
+    seconds: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -153,8 +153,8 @@ fn reached_limit<R: BufRead, W: Write>(
 ) -> Result<bool> {
     let status: BattleProgress = io.call(Action::BattleProgress)?;
     for (reached, message) in [
-        (status.count >= settings.count, "Count limit out"),
-        (status.elapsed_seconds >= settings.seconds, "Time limit out"),
+        (settings.count.is_some_and(|limit| status.count >= limit), "Count limit out"),
+        (settings.seconds.is_some_and(|limit| status.elapsed_seconds >= limit), "Time limit out"),
     ] {
         if reached {
             if let Some(screenshot) = room_check {

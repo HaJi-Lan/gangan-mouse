@@ -160,12 +160,12 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
             if self.appear_then_click(self.I_PET_PRESENT, action=self.C_WIN_3, interval=1):
                 continue
 
-            if self.current_count >= self.limit_count:
+            if self.config.evo_zone.evo_zone_config.limit_count_enable and self.current_count >= self.limit_count:
                 if self.is_in_room():
                     logger.info('EvoZone count limit out')
                     break
 
-            if datetime.now() - self.start_time >= self.limit_time:
+            if self.config.evo_zone.evo_zone_config.limit_time_enable and datetime.now() - self.start_time >= self.limit_time:
                 if self.is_in_room():
                     logger.info('EvoZone time limit out')
                     break
@@ -232,10 +232,10 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
             if self.appear_then_click(self.I_PET_PRESENT, action=self.C_WIN_3, interval=1):
                 continue
 
-            if self.current_count >= self.limit_count:
+            if self.config.evo_zone.evo_zone_config.limit_count_enable and self.current_count >= self.limit_count:
                 logger.info('EvoZone count limit out')
                 break
-            if datetime.now() - self.start_time >= self.limit_time:
+            if self.config.evo_zone.evo_zone_config.limit_time_enable and datetime.now() - self.start_time >= self.limit_time:
                 logger.info('EvoZone time limit out')
                 break
 
@@ -289,10 +289,10 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
             if not is_in_evozone():
                 continue
 
-            if self.current_count >= self.limit_count:
+            if self.config.evo_zone.evo_zone_config.limit_count_enable and self.current_count >= self.limit_count:
                 logger.info('EvoZone count limit out')
                 break
-            if datetime.now() - self.start_time >= self.limit_time:
+            if self.config.evo_zone.evo_zone_config.limit_time_enable and datetime.now() - self.start_time >= self.limit_time:
                 logger.info('EvoZone time limit out')
                 break
 

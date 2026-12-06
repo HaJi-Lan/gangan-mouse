@@ -1,7 +1,7 @@
 """Game operations for the Rust guild workflows."""
 from datetime import datetime
 
-from native_tasks import NativeTask, duration_seconds
+from native_tasks import NativeTask, enabled_limit_seconds
 
 
 class GuildTask(NativeTask):
@@ -17,7 +17,8 @@ class GuildTask(NativeTask):
             raid = config.raid_config
             return dict(soul=config.switch_soul_config.model_dump(), access=raid.ryou_access,
                         locked=config.general_battle_config.lock_team_enable,
-                        count=raid.limit_count, seconds=duration_seconds(raid.limit_time),
+                        count=raid.limit_count if raid.limit_count_enable else None,
+                        seconds=enabled_limit_seconds(raid, raid.limit_time),
                         areas=len(self._native_module.area_map))
         if command == 'AbyssShadows':
             config = self.config.abyss_shadows

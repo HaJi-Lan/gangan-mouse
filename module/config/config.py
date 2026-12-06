@@ -9,7 +9,6 @@ from module.config.config_watcher import ConfigWatcher
 from module.config.config_menu import ConfigMenu
 from module.config.config_model import ConfigModel
 from module.config.config_state import ConfigState
-from module.notify.notify import Notifier
 
 from module.logger import logger
 
@@ -45,13 +44,6 @@ class Config(ConfigState, ConfigManual, ConfigWatcher, ConfigMenu):
     @cached_property
     def lock_config(self) -> Lock:
         return Lock()
-
-    @cached_property
-    def notifier(self):
-        notifier = Notifier(self.model.script.error.notify_config, enable=self.model.script.error.notify_enable)
-        notifier.config_name = self.config_name.upper()
-        logger.info(f'Notifier: {notifier.config_name}')
-        return notifier
 
     def gui_args(self, task: str) -> str:
         """

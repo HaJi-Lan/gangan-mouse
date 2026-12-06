@@ -4,7 +4,7 @@ use std::io::{BufRead, Write};
 
 #[derive(Deserialize)]
 struct Limits {
-    count: i64,
+    count: Option<i64>,
     seconds: Option<f64>,
 }
 
@@ -33,7 +33,7 @@ pub(super) enum Step {
     BondlingMoney,
     BondlingSwitchSoul,
     BondlingSelectArea,
-    BondlingSetCount { limit: i64 },
+    BondlingSetCount { limit: Option<i64> },
     BondlingRequireSolo,
     BondlingSearch,
     BondlingMember,
@@ -62,7 +62,7 @@ pub(super) fn hero_test<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
             io.log("info", "Time out")?;
             break;
         }
-        if progress.count >= limits.count {
+        if limits.count.is_some_and(|limit| progress.count >= limit) {
             io.log("info", "Count out")?;
             break;
         }
@@ -82,7 +82,7 @@ pub(super) fn hyakkiyakou<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result
     step::<(), _, _>(io, Step::HyakkiSwitchOnmyoji)?;
     io.call::<()>(Action::Goto { page: "hyakkiyakou" })?;
     for count in 0.. {
-        if count >= limits.count {
+        if limits.count.is_some_and(|limit| count >= limit) {
             io.log("info", "Hyakkiyakou count limit out")?;
             break;
         }
@@ -111,7 +111,7 @@ struct BondlingSettings {
     use_stone: bool,
     allow_search: bool,
     money_limit: Option<i64>,
-    limit: i64,
+    limit: Option<i64>,
     stone_index: Option<u8>,
 }
 
@@ -135,7 +135,7 @@ pub(super) fn bondling<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     }
     match settings.role {
         Role::Handoff1 | Role::Handoff2 => {
-            let limit = settings.limit.div_euclid(2);
+            let limit = settings.limit.map(|count| count.div_euclid(2));
             step::<(), _, _>(io, Step::BondlingSetCount { limit })?;
             if matches!(settings.role, Role::Handoff2) {
                 step::<(), _, _>(io, Step::BondlingMember)?;

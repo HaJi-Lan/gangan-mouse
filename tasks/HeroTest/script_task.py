@@ -42,10 +42,10 @@ class ScriptTask(GameUi, GeneralBattle, HeroTestAssets, SwitchSoul):
         self.goto_page(self.page_hero_mode)
         self.check_and_lock_team()
         while True:
-            if self.limit_time is not None and self.limit_time + self.start_time < datetime.now():
+            if self.conf.herotest.limit_time_enable and self.limit_time is not None and self.limit_time + self.start_time < datetime.now():
                 logger.info("Time out")
                 break
-            if self.current_count >= self.limit_count:
+            if self.conf.herotest.limit_count_enable and self.current_count >= self.limit_count:
                 logger.info("Count out")
                 break
             self.goto_page(self.page_hero_mode)

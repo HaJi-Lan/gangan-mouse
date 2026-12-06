@@ -54,7 +54,7 @@ class Runtime:
         from native_config import install_native_config
         self.native_config = install_native_config()
         from module.config.config import Config
-        from module.config.utils import convert_to_underscore, migrate_legacy_schedule
+        from module.config.utils import convert_to_underscore, migrate_legacy_config
         os.chdir(self.root)
         self.Config = Config
         self.menu = task_selection()
@@ -67,9 +67,9 @@ class Runtime:
         self.annotator = None
         for name in ['template', *self.list_configs()]:
             try:
-                migrate_legacy_schedule(Path(self.root) / 'config' / f'{name}.json')
+                migrate_legacy_config(Path(self.root) / 'config' / f'{name}.json')
             except (OSError, ValueError) as exc:
-                self.emit(dict(event='log', config=name, text=f'清理旧排期失败：{exc}'))
+                self.emit(dict(event='log', config=name, text=f'清理旧配置失败：{exc}'))
         if serve_annotator:
             try:
                 self.annotator = subprocess.Popen(
@@ -117,13 +117,25 @@ class Runtime:
 
     def save_new_config(self, name, data):
         from module.config.atomicwrites import atomic_write
-        from module.config.utils import remove_legacy_schedule
+        from module.config.utils import remove_legacy_restart_settings, remove_legacy_schedule
 
         path = Path(self.root) / 'config' / f'{name}.json'
         remove_legacy_schedule(data)
+        remove_legacy_restart_settings(data)
+        global_game = data.get('global_game')
+        if isinstance(global_game, dict):
+            global_game.pop('team_flow', None)
         data['config_name'] = name
         data['running_task'] = ''
-        data.setdefault('script', {}).setdefault('desktop', {})['window_target'] = ''
+        script = data.setdefault('script', {})
+        script.setdefault('desktop', {})['window_target'] = ''
+        error = script.get('error')
+        if isinstance(error, dict):
+            error.pop('notify_enable', None)
+            error.pop('notify_config', None)
+        memory_scrolls = data.get('memory_scrolls')
+        if isinstance(memory_scrolls, dict) and isinstance(memory_scrolls.get('memory_scrolls_config'), dict):
+            memory_scrolls['memory_scrolls_config'].pop('notification_95', None)
         try:
             with atomic_write(str(path), overwrite=False, encoding='utf-8') as file:
                 json.dump(data, file, ensure_ascii=False, indent=2)

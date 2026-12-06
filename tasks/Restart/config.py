@@ -1,11 +1,8 @@
 # This Python file uses the following encoding: utf-8
 # @author runhey
 # github https://github.com/runhey
-import string
-
 from pydantic import BaseModel, Field
 
-from tasks.Restart.config_scheduler import RestartScheduler
 from tasks.Component.config_base import ConfigBase
 
 
@@ -14,18 +11,8 @@ class HarvestConfig(BaseModel):
     enable: bool = Field(default=True, description='harvest_enable_help')
     # 庭院事务
     enable_courtyard_affairs: bool = Field(default=True)
-    # 永久勾玉卡
-    enable_jade: bool = Field(default=True)
-    # 签到
-    enable_sign: bool = Field(default=True)
-    # 999天的签到福袋
-    enable_sign_999: bool = Field(default=True)
     # 邮件
     enable_mail: bool = Field(default=True)
-    # 御魂加成
-    enable_soul: bool = Field(default=True)
-    # 体力
-    enable_ap: bool = Field(default=True)
 
 
 class LoginCharacterConfig(BaseModel):
@@ -34,6 +21,5 @@ class LoginCharacterConfig(BaseModel):
 
 
 class Restart(ConfigBase):
-    scheduler: RestartScheduler = Field(default_factory=RestartScheduler)
     harvest_config: HarvestConfig = Field(default_factory=HarvestConfig)
     login_character_config: LoginCharacterConfig = Field(default_factory=LoginCharacterConfig)

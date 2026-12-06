@@ -1,9 +1,6 @@
-"""Game operations for the Rust activities and restart workflows."""
+"""Game operations for the Rust activity workflows."""
 from datetime import datetime
 
-from module.exception import (
-    GameNotRunningError, GameStuckError, GameTooManyClickError, RequestHumanTakeover,
-)
 from module.logger import logger
 from native_tasks import NativeTask
 
@@ -22,12 +19,16 @@ class ActivityTask(NativeTask):
         if command == 'ActivityShikigami':
             climb = self.conf.general_climb
             self.run_idx = 0
+            remaining_seconds = None
+            if climb.limit_time_enable:
+                elapsed = (datetime.now() - self.start_time).total_seconds()
+                remaining_seconds = climb.limit_time_v.total_seconds() - elapsed
             return dict(
-                modes=[dict(mode=mode, limit=max(0, getattr(climb, f'{mode}_limit', 0) or 0),
+                modes=[dict(mode=mode, limit=max(0, getattr(climb, f'{mode}_limit', 0) or 0)
+                            if climb.limit_count_enable else None,
                             preset=getattr(self.conf.general_battle, f'enable_{mode}_preset', False))
                        for mode in climb.run_sequence_v],
-                remaining_seconds=climb.limit_time_v.total_seconds() -
-                (datetime.now() - self.start_time).total_seconds(),
+                remaining_seconds=remaining_seconds,
                 random_sleep=climb.random_sleep,
             )
         if command == 'MetaDemon':
@@ -40,9 +41,6 @@ class ActivityTask(NativeTask):
                         strategies=list(self.cached_strategies.items()) if options.md_use_strategy else [])
         if command == 'FrogBoss':
             return self.config.model.frog_boss.frog_boss_config.strategy_frog == self._native_module.Strategy.Oas
-        if command == 'Restart':
-            return dict(force_restart=self.config.script.desktop.restart_when_window_exists
-                        and not self.device.desktop_window_target())
         raise ValueError(f'Unknown activity settings: {command}')
 
     def _native_rule(self, name):
@@ -107,26 +105,6 @@ class ActivityTask(NativeTask):
             self.detect()
         elif op == 'frog_bet':
             self.do_bet()
-        elif op == 'app_running':
-            return not self.device.desktop_window_target() and bool(self.device.app_is_running())
-        elif op == 'desktop_window':
-            return bool(self.device.desktop_window_exists())
-        elif op == 'own_window':
-            return bool(self.device.desktop_window_is_own_launch())
-        elif op == 'stop_app':
-            self.device.app_stop()
-        elif op == 'stop_desktop':
-            return bool(self.device.desktop_stop_client())
-        elif op == 'start_and_login':
-            try:
-                self.device.app_start()
-                self.app_handle_login()
-            except (GameNotRunningError, GameStuckError, GameTooManyClickError) as error:
-                logger.warning(f'桌面客户端启动后仍未就绪: {error}')
-                return False
-            return True
-        elif op == 'restart_failed':
-            raise RequestHumanTakeover('桌面客户端无法启动或关闭，请检查客户端进程')
         else:
             raise ValueError(f'Unknown activity operation: {op}')
         return None

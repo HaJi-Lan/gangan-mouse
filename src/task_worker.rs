@@ -38,7 +38,7 @@ enum Action {
     OpenBuff,
     SetBuff { buff: &'static str, enabled: bool },
     CloseBuff,
-    BattleLimits { seconds: u32 },
+    BattleLimits { seconds: Option<u32> },
     BattleProgress,
     CheckLock { locked: bool, lock: &'static str, unlock: &'static str },
     GeneralBattle,
@@ -150,7 +150,7 @@ pub fn run(command: &str) -> Result {
         "MemoryScrolls" => scrolls::run(&mut io)?,
         "KekkaiUtilize" | "KekkaiActivation" | "RyouToppa" | "AbyssShadows" |
         "DemonRetreat" | "Dokan" => guild::run(&mut io, command)?,
-        "ActivityShikigami" | "MetaDemon" | "FrogBoss" | "Restart" => activities::run(&mut io, command)?,
+        "ActivityShikigami" | "MetaDemon" | "FrogBoss" => activities::run(&mut io, command)?,
         _ => return Err(format!("unsupported native task: {command}").into()),
     }
     io.call(Action::Done)

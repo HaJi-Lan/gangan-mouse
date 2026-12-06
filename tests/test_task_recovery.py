@@ -59,7 +59,6 @@ with ExitStack() as stack:
     temp = stack.enter_context(TemporaryDirectory())
     profile = Path(temp) / 'fixture.json'
     data = ConfigModel().model_dump(mode='json')
-    data['restart']['scheduler']['enable'] = False
     data['orochi']['scheduler']['enable'] = True
     data['souls_tidy'] = {'scheduler': {'enable': True},
                           'simple_tidy': {'enable_greed': True, 'enable_maneki': False}}

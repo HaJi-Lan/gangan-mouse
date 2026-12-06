@@ -58,7 +58,7 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
         self.goto_page(page_bondling_fairyland)
         logger.hr('第四步, 开始战斗准备', 2)
         self.current_count = 0
-        self.limit_count = cong.bondling_config.limit_count  # 默认limit_count值
+        self.limit_count = cong.bondling_config.limit_count if cong.bondling_config.limit_count_enable else None
         logger.hr('Goto bondling area')
         self.goto_ball_area(BondlingClass.get_index(cong.bondling_config.bondling_stone_class))
 
@@ -71,10 +71,12 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
             raise TaskEnd
         match cong.bondling_config.user_status:
             case UserStatus.handoff1:
-                self.limit_count //= 2
+                if self.limit_count is not None:
+                    self.limit_count //= 2
                 self.switch_ball()
             case UserStatus.handoff2:
-                self.limit_count //= 2
+                if self.limit_count is not None:
+                    self.limit_count //= 2
                 self.run_member()
                 self.current_count = 0
                 self.goto_page(page_bondling_fairyland)
@@ -145,7 +147,7 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
 
             self.check_and_invite(True)
 
-            if self.current_count >= self.limit_count:
+            if self.limit_count is not None and self.current_count >= self.limit_count:
                 if self.appear(self.I_GI_IN_ROOM):
                     # 次数达到也要邀请好友进房间,然后退出,不然队员无法判断是否完成契灵,出现异常
                     self.run_invite(config=self.config.bondling_fairyland.invite_config, is_first=is_first, is_over=False)
@@ -154,7 +156,7 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
                     logger.info(f'契灵次数:{self.current_count}已完成,退出')
                     break
 
-            if datetime.now() - self.start_time >= self.limit_time:
+            if self.limit_time is not None and datetime.now() - self.start_time >= self.limit_time:
                 if self.appear(self.I_GI_IN_ROOM):
                     logger.info('bondling_fairyland time limit out')
                     break
@@ -216,10 +218,11 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
                 logger.info(f"队员等待超时:{wait_timer.current()}, 退出")
                 break
 
-            # if self.current_count >= self.limit_count:
-            #     logger.info('Orochi count limit out')
-            #     breakpush_n
-            if datetime.now() - self.start_time >= self.limit_time:
+            if (self.config.bondling_fairyland.bondling_config.user_status == UserStatus.MEMBER
+                    and self.limit_count is not None and self.current_count >= self.limit_count):
+                logger.info('BondlingFairyland count limit out')
+                break
+            if self.limit_time is not None and datetime.now() - self.start_time >= self.limit_time:
                 logger.info('BondlingFairyland time limit out')
                 break
 
@@ -375,11 +378,11 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
             if limit_cnt is not None and limit_cnt <= 0:
                 return True
             # 检查是否有挑战次数
-            if self.current_count >= bondling_config.limit_count:
+            if bondling_config.limit_count_enable and self.current_count >= bondling_config.limit_count:
                 logger.warning(f'No challenge count, exit')
                 return False
             # 检查是否到了限制时间
-            if datetime.now() - self.start_time >= self.limit_time:
+            if self.limit_time is not None and datetime.now() - self.start_time >= self.limit_time:
                 logger.warning(f'No time, exit')
                 return False
             if self.click_search():
@@ -454,11 +457,11 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
                 logger.warning(f'No plate number, exit')
                 return False
             # 检查是否有挑战次数
-            if self.current_count >= bondling_config.limit_count:
+            if bondling_config.limit_count_enable and self.current_count >= bondling_config.limit_count:
                 logger.warning(f'No challenge count, exit')
                 return False
             # 检查是否到了限制时间
-            if datetime.now() - self.start_time >= self.limit_time:
+            if self.limit_time is not None and datetime.now() - self.start_time >= self.limit_time:
                 logger.warning(f'No time, exit')
                 return False
 
@@ -618,10 +621,13 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
         return None
 
     @cached_property
-    def limit_time(self) -> timedelta:
-        if not self.config.bondling_fairyland.bondling_config.limit_time:
+    def limit_time(self) -> timedelta | None:
+        mode = self.config.bondling_fairyland.bondling_config
+        if not mode.limit_time_enable:
+            return None
+        limit_time = mode.limit_time
+        if not limit_time:
             return timedelta(minutes=20)
-        limit_time = self.config.bondling_fairyland.bondling_config.limit_time
         return timedelta(hours=limit_time.hour, minutes=limit_time.minute, seconds=limit_time.second)
 
     def run_alone(self):

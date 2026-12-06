@@ -1,6 +1,6 @@
 {
   "Overview": [],
-  "Script": ["Script", "Restart", "GlobalGame"],
+  "Script": ["Script", "GlobalGame"],
   "Soul Zones": ["Orochi", "Sougenbi", "FallenSun", "EternitySea", "SixRealms", "OtherWorldTwilight", "SoulsTidy"],
   "Liver Emperor Exclusive": ["BondlingFairyland", "EvoZone", "GoryouRealm", "Exploration", "Hyakkiyakou", "HeroTest", "MemoryScrolls", "RealmRaid"],
   "Guild": ["KekkaiUtilize", "KekkaiActivation", "RyouToppa", "Dokan", "AbyssShadows", "DemonRetreat"],

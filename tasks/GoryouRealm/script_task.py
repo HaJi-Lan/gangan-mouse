@@ -101,10 +101,10 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, GoryouRealmAssets):
                 continue
             screen_started = monotonic()
 
-            if self.current_count >= con.goryou_config.limit_count:
+            if con.goryou_config.limit_count_enable and self.current_count >= con.goryou_config.limit_count:
                 logger.info('GoryouRealm count limit out')
                 break
-            if datetime.now() - self.start_time >= self.limit_time:
+            if con.goryou_config.limit_time_enable and datetime.now() - self.start_time >= self.limit_time:
                 logger.info('GoryouRealm time limit out')
                 break
             ticket = self.read_ticket_count(previous_ticket)
