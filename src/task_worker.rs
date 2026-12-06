@@ -56,7 +56,6 @@ enum Action {
     Scrolls { step: scrolls::Step },
     Guild { step: guild::Step },
     Activity { step: activities::Step },
-    LocalHour,
     Sleep { seconds: f64 },
     SetStuck { marker: Option<&'static str>, clear: bool },
     SetSchedule { success: bool, finish: Option<bool> },

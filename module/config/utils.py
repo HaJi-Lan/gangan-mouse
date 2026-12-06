@@ -6,12 +6,50 @@ import json
 import yaml
 
 from filelock import FileLock
-from datetime import datetime, timedelta, timezone, time
+from datetime import datetime
 
 from module.config.atomicwrites import atomic_write
 from module.logger import logger
 
 DEFAULT_TIME = datetime(2023, 1, 1, 0, 0)
+
+LEGACY_SCHEDULE_FIELDS = (
+    'next_run', 'priority', 'success_interval', 'failure_interval',
+    'server_update', 'delay_date', 'float_time',
+)
+
+
+def remove_legacy_schedule(data: dict) -> bool:
+    changed = False
+    for task in data.values():
+        if not isinstance(task, dict) or not isinstance(task.get('scheduler'), dict):
+            continue
+        scheduler = task['scheduler']
+        for field in LEGACY_SCHEDULE_FIELDS:
+            if field in scheduler:
+                del scheduler[field]
+                changed = True
+    restart = data.get('restart')
+    if isinstance(restart, dict) and 'tasks_config_reset' in restart:
+        del restart['tasks_config_reset']
+        changed = True
+    return changed
+
+
+def migrate_legacy_schedule(path) -> bool:
+    if not path.is_file() or path.is_symlink():
+        return False
+    with FileLock(f'{path}.lock', timeout=5):
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            return False
+        if not isinstance(data, dict) or not remove_legacy_schedule(data):
+            return False
+        with atomic_write(path, overwrite=True, encoding='utf-8', newline='') as file:
+            json.dump(data, file, indent=2, ensure_ascii=False)
+        return True
+
 
 def filepath_config(filename, mod_name='script') -> str:
     """
@@ -21,13 +59,6 @@ def filepath_config(filename, mod_name='script') -> str:
         return os.path.join('./config', f'{filename}.json')
     else:
         return os.path.join('./config', f'{filename}.{mod_name}.json')
-
-def filepath_args(filename='args', mod_name='alas'):
-    return f'./module/config/argument/{filename}.json'
-
-
-def filepath_argument(filename):
-    return f'./module/config/argument/{filename}.yaml'
 
 
 def read_file(file: str):
@@ -69,6 +100,7 @@ def read_file(file: str):
             logger.warning(f'Unsupported config file extension: {ext}')
             return {}
 
+
 def write_file(file: str, data):
     """
     Write data into a file, supports both .yaml and .json format.
@@ -101,63 +133,6 @@ def write_file(file: str, data):
             logger.warning(f'Unsupported config file extension: {ext}')
 
 
-def deep_iter(data, depth=0, current_depth=1):
-    """
-    Iter a dictionary safely.
-
-    Args:
-        data (dict):
-        depth (int): Maximum depth to iter
-        current_depth (int):
-
-    Returns:
-        list: Key path
-        Any:
-    """
-    if isinstance(data, dict) \
-            and (depth and current_depth <= depth):
-        for key, value in data.items():
-            for child_path, child_value in deep_iter(value, depth=depth, current_depth=current_depth + 1):
-                yield [key] + child_path, child_value
-    else:
-        yield [], data
-
-def server_timezone() -> timedelta:
-    return timedelta(hours=8)
-
-def server_time_offset() -> timedelta:
-    """
-    To convert local time to server time:
-        server_time = local_time + server_time_offset()
-    To convert server time to local time:
-        local_time = server_time - server_time_offset()
-    """
-    return datetime.now(timezone.utc).astimezone().utcoffset() - server_timezone()
-
-def get_server_next_update(daily_trigger):
-    """
-    Args:
-        daily_trigger (list[str], str): [ "00:00", "12:00", "18:00",]
-
-    Returns:
-        datetime.datetime
-    """
-    if isinstance(daily_trigger, str):
-        daily_trigger = daily_trigger.replace(' ', '').split(',')
-
-    diff = server_time_offset()
-    local_now = datetime.now()
-    trigger = []
-    for t in daily_trigger:
-        h, m = [int(x) for x in t.split(':')]
-        future = local_now.replace(hour=h, minute=m, second=0, microsecond=0) + diff
-        s = (future - local_now).total_seconds() % 86400
-        future = local_now + timedelta(seconds=s)
-        trigger.append(future)
-    update = sorted(trigger)[0]
-    return update
-
-
 def convert_to_underscore(text: str) -> str:
     """
     大驼峰形式的字符串转换为下划线形式的字符串，并在数字前插入下划线。如果字符串中已经包含下划线，则会直接返回原始字符串。
@@ -185,151 +160,3 @@ def convert_to_underscore(text: str) -> str:
             result += char
 
     return result
-
-def get_server_last_update(daily_trigger):
-    """
-    Args:
-        daily_trigger (list[str], str): [ "00:00", "12:00", "18:00",]
-
-    Returns:
-        datetime.datetime
-    """
-    if isinstance(daily_trigger, str):
-        daily_trigger = daily_trigger.replace(' ', '').split(',')
-
-    diff = server_time_offset()
-    local_now = datetime.now()
-    trigger = []
-    for t in daily_trigger:
-        h, m = [int(x) for x in t.split(':')]
-        future = local_now.replace(hour=h, minute=m, second=0, microsecond=0) + diff
-        s = (future - local_now).total_seconds() % 86400 - 86400
-        future = local_now + timedelta(seconds=s)
-        trigger.append(future)
-    update = sorted(trigger)[-1]
-    return update
-
-
-def nearest_future(future, interval=120):
-    """
-    Get the neatest future time.
-    Return the last one if two things will finish within `interval`.
-
-    Args:
-        future (list[datetime.datetime]):
-        interval (int): Seconds
-
-    Returns:
-        datetime.datetime:
-    """
-    future = [datetime.fromisoformat(f) if isinstance(f, str) else f for f in future]
-    future = sorted(future)
-    next_run = future[0]
-    for finish in future:
-        if finish - next_run < timedelta(seconds=interval):
-            next_run = finish
-
-    return next_run
-
-
-
-def dict_to_kv(dictionary, allow_none=True):
-    """
-    Args:
-        dictionary: Such as `{'path': 'Scheduler.ServerUpdate', 'value': True}`
-        allow_none (bool):
-
-    Returns:
-        str: Such as `path='Scheduler.ServerUpdate', value=True`
-    """
-    return ', '.join([f'{k}={repr(v)}' for k, v in dictionary.items() if allow_none or v is not None])
-
-
-def parse_tomorrow_server(server_update: time, delay_date: int = 1, float_seconds: int = 0) -> datetime:
-    """
-    获取明天的日期，给这个日期加上server_update的时间，返回datetime
-    :param server_update:
-    :param float_seconds: 浮动的秒数，可为正或负值
-    :return:
-    """
-    if isinstance(server_update, str):
-        server_update = time.fromisoformat(server_update)
-    now = datetime.now()
-    tomorrow = now + timedelta(days=delay_date)
-    next_run = datetime.combine(tomorrow, server_update)
-    
-    # 应用浮动时间
-    if float_seconds !=0:
-        next_run += timedelta(seconds=float_seconds)
-
-        # 确保时间在第二天内，不回退到前一天，不跨越到第三天（考虑任务时间，最早 00:00，最晚 23:50）
-        start_of_tomorrow = datetime.combine(tomorrow, time.min)
-        end_of_tomorrow = datetime.combine(tomorrow, time(hour=23, minute=50))
-    
-        if next_run < start_of_tomorrow:
-            next_run = start_of_tomorrow
-        elif next_run > end_of_tomorrow:
-            next_run = end_of_tomorrow
-    
-    return next_run
-
-def deep_get(d, keys, default=None):
-    """
-    Get values in dictionary safely.
-    https://stackoverflow.com/questions/25833613/safe-method-to-get-value-of-nested-dictionary
-
-    Args:
-        d (dict):
-        keys (str, list): Such as `Scheduler.NextRun.value`
-        default: Default return if key not found.
-
-    Returns:
-
-    """
-    if isinstance(keys, str):
-        keys = keys.split('.')
-    assert type(keys) is list
-    if d is None:
-        return default
-    if not keys:
-        return d
-    return deep_get(d.get(keys[0]), keys[1:], default)
-
-
-def deep_set(d, keys, value):
-    """
-    Set value into dictionary safely, imitating deep_get().
-    """
-    if isinstance(keys, str):
-        keys = keys.split('.')
-    assert type(keys) is list
-    if not keys:
-        return value
-    if not isinstance(d, dict):
-        d = {}
-    d[keys[0]] = deep_set(d.get(keys[0], {}), keys[1:], value)
-    return d
-
-
-def deep_pop(d, keys, default=None):
-    """
-    Pop value from dictionary safely, imitating deep_get().
-    """
-    if isinstance(keys, str):
-        keys = keys.split('.')
-    assert type(keys) is list
-    if not isinstance(d, dict):
-        return default
-    if not keys:
-        return default
-    elif len(keys) == 1:
-        return d.pop(keys[0], default)
-    return deep_pop(d.get(keys[0]), keys[1:], default)
-
-
-
-
-
-
-if __name__ == '__main__':
-    print(parse_tomorrow_server("09:01:00"))

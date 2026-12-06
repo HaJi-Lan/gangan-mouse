@@ -127,6 +127,8 @@ class SoloExploration(BaseExploration):
         while 1:
             self.screenshot()
             scene = self.get_current_scene()
+            if scene in (Scene.MAIN, Scene.TEAM) and self.round_limit_reached():
+                break
             if scene != Scene.UNKNOWN:
                 unknown_timer.reset()
             logger.info(f'[run_solo] Current scene: {scene.name}')  # TODO 2026.06.22 之后删掉这个刷屏的
@@ -194,7 +196,7 @@ class SoloExploration(BaseExploration):
             elif scene == Scene.REWARD:
                 self.collect_exploration_reward()
             elif scene == Scene.BATTLE_PREPARE or scene == Scene.BATTLE_FIGHTING:
-                self.check_take_over_battle(is_screenshot=False, config=self._config.general_battle_config)
+                self.take_over_exploration_battle()
             elif scene == Scene.UNKNOWN:
                 if unknown_timer.reached():
                     self.recover_exploration_page()
@@ -210,6 +212,8 @@ class SoloExploration(BaseExploration):
         while 1:
             self.screenshot()
             scene = self.get_current_scene()
+            if scene in (Scene.ENTRANCE, Scene.MAIN, Scene.TEAM) and self.round_limit_reached():
+                break
             # 探索大世界
             if scene == Scene.WORLD:
                 self.explore_init = False
@@ -319,7 +323,7 @@ class SoloExploration(BaseExploration):
             elif scene == Scene.REWARD:
                 self.collect_exploration_reward()
             elif scene == Scene.BATTLE_PREPARE or scene == Scene.BATTLE_FIGHTING:
-                self.check_take_over_battle(is_screenshot=False, config=self._config.general_battle_config)
+                self.take_over_exploration_battle()
             elif scene == Scene.UNKNOWN:
                 continue
 
@@ -331,6 +335,8 @@ class SoloExploration(BaseExploration):
         while 1:
             self.screenshot()
             scene = self.get_current_scene()
+            if scene in (Scene.ENTRANCE, Scene.MAIN, Scene.TEAM) and self.round_limit_reached():
+                break
             logger.info(f'[run_member] Current scene: {scene.name}')  # TODO 2026.06.12 之后删掉这个刷屏的
             #
             if scene == Scene.WORLD:
@@ -377,7 +383,7 @@ class SoloExploration(BaseExploration):
                 self.collect_exploration_reward()
             elif scene == Scene.BATTLE_PREPARE or scene == Scene.BATTLE_FIGHTING:
                 logger.info('[run_member] Handling scene: BATTLE')
-                self.check_take_over_battle(is_screenshot=False, config=self._config.general_battle_config)
+                self.take_over_exploration_battle()
             elif scene == Scene.UNKNOWN:
                 continue
 

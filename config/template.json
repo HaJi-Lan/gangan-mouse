@@ -34,18 +34,7 @@
   },
   "restart": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 0,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:05:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
-    },
-    "tasks_config_reset": {
-      "reset_task_datetime_enable": false,
-      "reset_task_datetime": "2023-01-01 00:00:00"
+      "enable": false
     },
     "harvest_config": {
       "enable": true,
@@ -88,14 +77,7 @@
   },
   "realm_raid": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "raid_config": {
       "number_attack": 30,
@@ -124,14 +106,7 @@
   },
   "ryou_toppa": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "raid_config": {
       "limit_time": "00:30:00",
@@ -160,14 +135,7 @@
   },
   "kekkai_utilize": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 2,
-      "success_interval": "00 06:00:00",
-      "failure_interval": "00 06:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "utilize_config": {
       "utilize_rule": "default",
@@ -184,14 +152,7 @@
   },
   "kekkai_activation": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 2,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "00 10:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "activation_config": {
       "card_rule": "auto",
@@ -203,14 +164,7 @@
   },
   "exploration": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "exploration_config": {
       "buff_gold_50_click": false,
@@ -254,14 +208,7 @@
   },
   "orochi": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "orochi_config": {
       "user_status": "leader",
@@ -302,14 +249,7 @@
   },
   "sougenbi": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "sougenbi_config": {
       "sougenbi_class": "痴",
@@ -340,14 +280,7 @@
   },
   "fallen_sun": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "fallen_sun_config": {
       "user_status": "leader",
@@ -382,14 +315,7 @@
   },
   "eternity_sea": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "eternity_sea_config": {
       "user_status": "leader",
@@ -431,14 +357,7 @@
   },
   "six_realms": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "switch_soul_config_1": {
       "enable": false,
@@ -461,14 +380,7 @@
   },
   "activity_shikigami": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "general_climb": {
       "limit_time": "00:30:00",
@@ -512,14 +424,7 @@
   },
   "meta_demon": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "meta_demon_config": {
       "auto_tea": false,
@@ -535,14 +440,7 @@
   },
   "frog_boss": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "frog_boss_config": {
       "before_end_frog": "00:15:00",
@@ -551,14 +449,7 @@
   },
   "bondling_fairyland": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "bondling_check": {
       "check_enable": true,
@@ -602,14 +493,7 @@
   },
   "evo_zone": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "evo_zone_config": {
       "user_status": "leader",
@@ -646,14 +530,7 @@
   },
   "goryou_realm": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "goryou_config": {
       "limit_time": "00:30:00",
@@ -679,14 +556,7 @@
   },
   "hyakkiyakou": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "hyakkiyakou_config": {
       "hya_limit_time": "00:20:00",
@@ -717,14 +587,7 @@
   },
   "hero_test": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "herotest": {
       "layer": "鬼兵演武",
@@ -752,14 +615,7 @@
   },
   "memory_scrolls": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "memory_scrolls_config": {
       "auto_contribute_memoryscrolls": true,
@@ -775,14 +631,7 @@
   },
   "dokan": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "dokan_config": {
       "dokan_attack_priority": 0,
@@ -825,14 +674,7 @@
   },
   "abyss_shadows": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "abyss_shadows_route": {
       "entry_area": "leopard",
@@ -868,14 +710,7 @@
   },
   "demon_retreat": {
     "scheduler": {
-      "enable": false,
-      "next_run": "2023-01-01 00:00:00",
-      "priority": 5,
-      "success_interval": "01 00:00:00",
-      "failure_interval": "01 00:00:00",
-      "server_update": "09:00:00",
-      "delay_date": 1,
-      "float_time": "00:00:00"
+      "enable": false
     },
     "demon_retreat_time": {
       "custom_run_time": "10:00:00"

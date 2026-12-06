@@ -36,6 +36,7 @@ pub(super) enum Step {
     ResetSearch { reset_swipe: bool, clear_click: bool },
     WorldStable,
     CheckExit,
+    RoundLimit,
     DismissExitPrompt,
     OpenLevel,
     InRoom,
@@ -93,6 +94,11 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
         let scene: Scene = step(io, Step::Scene)?;
         if scene != Scene::Unknown {
             known_scene_at = Instant::now();
+        }
+        if matches!(scene, Scene::Entrance | Scene::Main | Scene::Team)
+            && step::<bool, _, _>(io, Step::RoundLimit)?
+        {
+            break;
         }
         match scene {
             Scene::World => {

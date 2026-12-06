@@ -67,7 +67,7 @@ class BaseTask(GlobalGameAssets, CostumeBase):
         self._boss_mark_flag = False
 
     def get_task_name(self) -> str:
-        model_task_name = getattr(self.config.model, 'running_task', '')
+        model_task_name = getattr(getattr(self.config, 'task', None), 'command', '')
         class_file = inspect.getfile(type(self))
         path_task_name = Path(class_file).parent.name
 

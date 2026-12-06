@@ -18,7 +18,16 @@ COLLECTION_GROUPS = {
 
 
 def desktop_manages_setting(task, group, field):
-    return (task, group) == ('script', 'device') or (task, group, field) == ('script', 'desktop', 'enable')
+    return (
+        group == 'scheduler' and field != 'enable'
+        or task == 'script' and group in ('device', 'anti_ban')
+        or (task, group, field) == ('script', 'desktop', 'enable')
+        or task == 'script' and group == 'optimization' and field not in (
+            'screenshot_interval', 'combat_screenshot_interval')
+        or (task, group) in (('abyss_shadows', 'abyss_shadows_time'), ('demon_retreat', 'demon_retreat_time'))
+        or (task, group, field) == ('ryou_toppa', 'raid_config', 'next_ryoutoppa_time')
+        or (task, group, field) == ('frog_boss', 'frog_boss_config', 'before_end_frog')
+    )
 
 
 def install_config_models():
@@ -44,8 +53,7 @@ def install_config_models():
     model = create_model('DesktopConfigModel', __base__=DesktopConfig,
         exploration=(exploration, Field(default_factory=exploration)))
     model._desktop_scrolls_model = True
-    # Keep the upstream module's ConfigModel unchanged: its type() method uses
-    # the original annotations to derive scheduler task names.
+    # Keep the original model annotations for compatibility with saved profiles.
     config_module.ConfigModel = model
 
 
@@ -72,14 +80,10 @@ def task_schema(config, task):
                         if field['name'] not in hidden_fields
                         and not desktop_manages_setting(task_key, name, field['name'])]
         source_group = COLLECTION_GROUPS.get(name, (task, name))[1]
-        if source_group == 'exploration_config':
+        if task_key == 'memory_scrolls' and source_group == 'exploration_config':
             groups[name] = [field for field in groups[name] if field['name'] not in ('limit_time', 'minions_cnt')]
         if source_group in ('switch_soul', 'switch_soul_config'):
             del groups[name]
-        elif source_group == 'scheduler':
-            # The enable field drives the task-title toggle, not the scheduler form.
-            groups[name] = [field for field in groups[name]
-                            if field['name'] in ('enable', 'next_run', 'priority', 'float_time')]
         elif source_group == 'general_battle_config' or (task_key == 'hero_test' and source_group == 'general_battle'):
             groups[name] = [field for field in groups[name]
                             if field['name'] in ('lock_team_enable', 'random_click_swipt_enable')]
@@ -133,7 +137,7 @@ def read_exploration_counter(task, rule, log):
 
 class ScrollsCycle:
     def __init__(self, read_config, log, sleep=time.sleep, randint=random.randint, clock=time.monotonic,
-                 on_timeout=None, native_executable=None):
+                 on_timeout=None, native_executable=None, *, manual=False):
         self.read_config = read_config
         self.log = log
         self.sleep = sleep
@@ -141,6 +145,7 @@ class ScrollsCycle:
         self.clock = clock
         self.on_timeout = on_timeout
         self.native_executable = native_executable
+        self.manual = manual
         self.started_at = None
         self.timed_out = False
         self.active = False
@@ -154,7 +159,7 @@ class ScrollsCycle:
     def enabled(self):
         config = self.read_config()
         return (config.exploration.scrolls.scrolls_enable
-                and getattr(config, self.owner).scheduler.enable and not self.expired())
+                and (self.manual or getattr(config, self.owner).scheduler.enable) and not self.expired())
 
     def expired(self):
         if self.started_at is None:
@@ -169,7 +174,7 @@ class ScrollsCycle:
             raise TaskEnd
 
     def pause(self, seconds):
-        # Changes to the manual switch take effect during the wait, too.
+        # Changes to the cycle switch take effect during phase transitions.
         for _ in range(seconds):
             if not self.enabled():
                 return False
@@ -177,13 +182,13 @@ class ScrollsCycle:
         return self.enabled()
 
     def run(self, owner, run_leg):
-        if self.resume_owner != owner:
+        if self.manual or self.resume_owner != owner:
             self.started_at = self.clock()
             self.timed_out = False
         self.owner = owner
         self.active = True
         self.interrupted = False
-        phase = self.resume_phase if self.resume_owner == owner else 'Exploration'
+        phase = self.resume_phase if not self.manual and self.resume_owner == owner else 'Exploration'
         try:
             if self.native_executable is not None:
                 return self._run_native(owner, phase, run_leg)
@@ -199,6 +204,8 @@ class ScrollsCycle:
                 next_phase = ('RealmRaid' if self.requested == 'RealmRaid' else phase)
                 if phase == 'RealmRaid' and self.depleted:
                     next_phase = 'Exploration'
+                if self.manual and next_phase == phase:
+                    break
                 if next_phase != phase:
                     delay = self._transition_delay(phase, next_phase)
                     if not self.pause(delay):
@@ -232,7 +239,7 @@ class ScrollsCycle:
         self.resume_owner = None
         self.resume_phase = 'Exploration'
         if self.timed_out:
-            self.log('绘卷总运行时长已到，结束探索＋突破；按调度器安排下次运行')
+            self.log('绘卷总运行时长已到，结束本轮')
             if self.on_timeout:
                 self.on_timeout(owner)
         self.started_at = None
@@ -251,7 +258,8 @@ class ScrollsCycle:
                 return self.enabled()
             if op == 'run_leg':
                 ok = bool(self._run_leg(step['phase'], run_leg))
-                return dict(ok=ok, interrupted=self.interrupted, requested=self.requested, depleted=self.depleted)
+                return dict(ok=ok, interrupted=self.interrupted, requested=self.requested,
+                            depleted=self.depleted, finish_if_same=self.manual)
             if op == 'transition':
                 return self._transition_delay(step['from'], step['to'])
             if op == 'pause':
@@ -333,6 +341,10 @@ class ScrollsCycle:
         upstream = module.ScriptTask
         if task_name == 'Exploration':
             class Task(upstream):
+                def round_limit_reached(self):
+                    # The combined task has its own total deadline.
+                    return False
+
                 def screenshot(self):
                     super().screenshot()
                     if not getattr(self, '_cycle_battle_active', False):

@@ -455,11 +455,7 @@ class RaidTicketTests(unittest.TestCase):
         task.find_one.assert_not_called()
         task.ui_click.assert_not_called()
         task.device.save_screenshot.assert_called_once_with(genre='realm_raid_ticket_unreadable', interval=0)
-        task.set_next_run.assert_called_once()
-        schedule = task.set_next_run.call_args.kwargs
-        self.assertFalse(schedule['success'])
-        self.assertFalse(schedule['server'])
-        self.assertIn('target', schedule)
+        task.set_next_run.assert_not_called()
 
 
 if __name__ == '__main__':

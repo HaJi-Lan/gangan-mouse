@@ -137,85 +137,8 @@ class NativeBackendTests(unittest.TestCase):
             win32gui.DestroyWindow(hwnd)
             win32gui.UnregisterClass(atom, None)
 
-    def test_native_scheduler_matches_python_config_with_each_rule(self):
-        code = '''
-import os, sys
-from types import SimpleNamespace
-sys.path.insert(0, sys.argv[1])
-sys.path.insert(0, os.getcwd())
-from native_backend import NativeClient
-from scrolls_cycle import install_config_models
-from task_policy import install_runtime_policy
-import module.config.config as config_module
-
-install_config_models()
-base = config_module.Config
-client = NativeClient(sys.argv[2])
-requests = []
-
-def request(command, **fields):
-    requests.append(command)
-    return client.request(command, **fields)
-
-def queues(config):
-    return [[(task.command, task.next_run) for task in queue]
-            for queue in (config.pending_task, config.waiting_task)]
-
-try:
-    install_runtime_policy()
-    python_config = config_module.Config
-    config_module.Config = base
-    install_runtime_policy(SimpleNamespace(features=client.features, request=request))
-    rust_config = config_module.Config
-    model = config_module.ConfigModel()
-    removed_activities = {'Quiz', 'KittyShop', 'DyeTrials', 'BudokaiTournament', 'FloatParade'}
-    from module.config.utils import convert_to_underscore
-    for name in removed_activities:
-        assert not hasattr(model, convert_to_underscore(name))
-    for task in ('exploration', 'realm_raid', 'memory_scrolls', 'orochi', 'restart', 'sougenbi', 'fallen_sun'):
-        scheduler = getattr(model, task).scheduler
-        scheduler.enable = True
-        scheduler.next_run = '2001-01-01 02:00:00'
-    model.sougenbi.scheduler.next_run = '2099-01-01 02:00:00'
-    model.fallen_sun.scheduler.next_run = '2099-01-01 01:00:00'
-    # Set a different priority so FIFO's Restart promotion is limited to its group.
-    model.restart.scheduler.priority = 10
-    configs = [object.__new__(kind) for kind in (python_config, rust_config)]
-    for config in configs:
-        config.model = model
-    for rule in ('Filter', 'FIFO', 'Priority'):
-        model.script.optimization.schedule_rule = rule
-        for scrolls_enabled, scrolls_scheduled in ((False, True), (True, False), (True, True)):
-            model.exploration.scrolls.scrolls_enable = scrolls_enabled
-            model.memory_scrolls.scheduler.enable = scrolls_scheduled
-            for running in ('', 'Orochi', 'RealmRaid'):
-                object.__setattr__(model, 'running_task', running)
-                for config in configs:
-                    config.update_scheduler()
-                expected, actual = map(queues, configs)
-                assert expected == actual, (rule, expected, actual)
-                assert not removed_activities.intersection(task for queue in actual for task, _ in queue)
-    assert requests == ['schedule'] * 27, requests
-finally:
-    client.close()
-'''
-        env = dict(os.environ, GANGAN_NATIVE_MODE='rust')
-        result = subprocess.run([sys.executable, '-c', code, str(ROOT / 'bridge'), os.environ['GANGAN_TEST_NATIVE']],
-            cwd=ROOT / 'runtime/upstream', env=env, capture_output=True, text=True, encoding='utf-8', timeout=45)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        reply, _ = self.client.request(
-            'schedule', rule='Priority', now='2026-11-29T12:00:00.000000',
-            running='Orochi', filter='', allowed=['restart', 'orochi', 'realm_raid'],
-            scrolls_enabled=False, scrolls_scheduled=False, recovering=True,
-            tasks=[
-                dict(command='RealmRaid', priority=1, next_run=None),
-                dict(command='Orochi', priority=1, next_run='2026-11-29T11:00:00.000000'),
-                dict(command='Restart', priority=10, next_run='2026-11-29T11:00:00.000000'),
-                dict(command='Orochi', priority=1, next_run='2026-11-29T12:00:00.000000'),
-            ])
-        self.assertEqual(reply['pending'], [2, 0, 1])
-        self.assertEqual(reply['waiting'], [3])
-        self.assertTrue(reply['running'])
+    def test_native_backend_no_longer_advertises_a_scheduler(self):
+        self.assertNotIn('schedule', self.client.features)
 
     def test_python_adapter_uses_native_match_and_preserves_coordinates(self):
         code = '''

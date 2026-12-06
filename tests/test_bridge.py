@@ -36,6 +36,11 @@ class BridgeTests(unittest.TestCase):
             template = ROOT / 'config/template.json'
         shutil.copy2(template, cls.fixture / 'config/template.json')
         shutil.copy2(template, cls.fixture / 'config/oas1.json')
+        legacy_path = cls.fixture / 'config/legacy.json'
+        legacy = json.loads(template.read_text('utf-8'))
+        legacy['orochi']['scheduler'].update(enable=True, next_run='2099-01-01 00:00:00')
+        legacy['exploration']['scrolls']['scrolls_enable'] = True
+        legacy_path.write_text(json.dumps(legacy), encoding='utf-8')
         (cls.fixture / 'script.py').write_text('''
 import time
 from module.logger import logger
@@ -44,47 +49,20 @@ def load_module(name, path):
 class Script:
     def __init__(self, config_name):
         self.config_name = config_name
-    def loop(self):
+    @property
+    def config(self):
         from module.config.config import Config
-        config = Config(self.config_name)
-        from module.config.config_menu import ConfigMenu
-        from module.config.utils import convert_to_underscore
-        assert config.script.desktop.enable
-        removed = ['DailyTrifles', 'WeeklyTrifles', 'FindJade', 'FloatParade',
-                   'Quiz', 'KittyShop', 'DyeTrials', 'BudokaiTournament',
-                   'CollectiveMissions', 'Hunt', 'GuildBanquet']
-        guild = [task for task in ConfigMenu().gui_menu_list['Guild']
-                 if task != 'RealmRaid' and task not in removed]
-        assert not config.model.hero_test.scheduler.enable
-        for key in [*(convert_to_underscore(task) for task in guild), 'hero_test', 'orochi']:
-            object.__setattr__(getattr(config.model, key).scheduler, 'enable', True)
-        config.update_scheduler()
-        scheduled = {task.command for task in config.pending_task + config.waiting_task}
-        assert not set(removed) & scheduled
-        assert {'HeroTest', 'Orochi'} <= scheduled
-        assert set(guild) <= scheduled
-        for task in removed:
-            assert config.task_call(task, force_call=True) is False
-            assert self.run(task) is True
-        object.__setattr__(config.model.exploration.scheduler, 'enable', True)
-        object.__setattr__(config.model.realm_raid.scheduler, 'enable', True)
-        object.__setattr__(config.model.memory_scrolls.scheduler, 'enable', True)
-        object.__setattr__(config.model.exploration.scrolls, 'scrolls_enable', True)
-        config.update_scheduler()
-        scheduled = {task.command for task in config.pending_task + config.waiting_task}
-        assert 'MemoryScrolls' in scheduled
-        assert 'Exploration' not in scheduled and 'RealmRaid' not in scheduled
-        object.__setattr__(config.model.memory_scrolls.scheduler, 'enable', False)
-        config.update_scheduler()
-        scheduled = {task.command for task in config.pending_task + config.waiting_task}
-        assert 'Exploration' in scheduled and 'RealmRaid' in scheduled
-        object.__setattr__(config.model.exploration.scrolls, 'scrolls_enable', False)
-        object.__setattr__(config.model.memory_scrolls.scheduler, 'enable', True)
-        config.update_scheduler()
-        scheduled = {task.command for task in config.pending_task + config.waiting_task}
-        assert 'MemoryScrolls' not in scheduled and 'RealmRaid' in scheduled
+        return Config(self.config_name)
+    @config.setter
+    def config(self, config):
+        self._config = config
+    def run(self, command):
+        assert self._config.task.command == command
+        assert self._config.script.desktop.enable
+        self._config.task_delay(command, success=True)
         logger.info('Fixture task started without any device access')
-        self.state_queue.put({'state': 1})
+        if self.config_name == 'manual_once':
+            return True
         while True:
             time.sleep(0.05)
 ''', encoding='utf-8')
@@ -173,8 +151,7 @@ class Script:
                                       'buff_exp_50_click', 'buff_exp_100_click'}
                                      & {field['name'] for field in fields})
                     if group == 'scheduler':
-                        self.assertEqual({field['name'] for field in fields},
-                                         {'enable', 'next_run', 'priority', 'float_time'})
+                        self.assertEqual({field['name'] for field in fields}, {'enable'})
                     if group in ('general_battle_config', 'cycle_exploration_battle', 'cycle_raid_battle'):
                         self.assertEqual([field['name'] for field in fields],
                                          ['lock_team_enable', 'random_click_swipt_enable'])
@@ -184,14 +161,15 @@ class Script:
                     self.assertEqual([field['name'] for field in result['data']['groups']['general_battle']],
                                      ['lock_team_enable', 'random_click_swipt_enable'])
 
-    def test_total_scroll_duration_is_shared_and_exploration_limits_hidden(self):
+    def test_standalone_exploration_and_scrolls_use_their_own_limits(self):
         for task in ('Exploration', 'MemoryScrolls'):
             data = self.request('schema', config='oas1', task=task)['data']['groups']
-            self.assertNotIn('limit_time', {f['name'] for f in data['exploration_config']})
-            self.assertNotIn('minions_cnt', {f['name'] for f in data['exploration_config']})
+            limits = {'limit_time', 'minions_cnt'} & {f['name'] for f in data['exploration_config']}
             if task == 'MemoryScrolls':
+                self.assertFalse(limits)
                 self.assertIn('scrolls_limit_minutes', {f['name'] for f in data['scrolls']})
             else:
+                self.assertEqual(limits, {'limit_time', 'minions_cnt'})
                 self.assertNotIn('scrolls', data)
         result = self.request('set', config='oas1', task='MemoryScrolls', group='scrolls',
                               argument='scrolls_limit_minutes', value=120)
@@ -366,8 +344,7 @@ class Script:
         self.assertEqual(optimization['client_startup_lead_time'], '00:03:00')
         self.assertNotIn('guild_activity_monitor', saved)
         hya = saved['hyakkiyakou']
-        self.assertTrue(hya['scheduler']['enable'])
-        self.assertEqual(hya['scheduler']['priority'], 3)
+        self.assertEqual(hya['scheduler'], {'enable': True})
         self.assertNotIn('hya_screenshot_method', hya['debug_config'])
         self.assertNotIn('hya_control_method', hya['debug_config'])
 
@@ -412,7 +389,7 @@ class Script:
     def test_delete_without_backup_stops_its_task(self):
         name = self.request('create', config='delete-config')['data']['selected']
         source = self.fixture / f'config/{name}.json'
-        started = self.request('start', config=name)
+        started = self.request('start', config=name, task='Orochi')
         self.assertTrue(started['ok'], started)
         pid = started['data']['pid']
         self.assertFalse(self.request('rename', config=name, new_name='running-rename')['ok'])
@@ -581,7 +558,7 @@ PumpMessages()
         self.assertTrue(preview['ok'], preview)
         self.assertEqual(preview['data']['hwnd'], first_hwnd)
         self.assertTrue(self.request('preview', mode='off')['ok'])
-        started = self.request('start', config=first_name)
+        started = self.request('start', config=first_name, task='Orochi')
         self.assertTrue(started['ok'], started)
         self.assertFalse(self.request('mouse_sync_begin', config=first_name, targets=[first, second])['ok'])
         self.assertFalse(self.request('mouse_sync_begin', all_windows=True)['ok'])
@@ -589,17 +566,17 @@ PumpMessages()
         reselected = self.request('select_desktop_window', config=first_name, target=first)
         self.assertTrue(reselected['ok'], reselected)
         self.assertTrue(reselected['data']['size_ready'])
-        self.assertFalse(reselected['data']['restarted'])
+        self.assertEqual(reselected['data']['window_target'], first)
 
         switched = self.request('select_desktop_window', config=first_name, target=second)
         self.assertTrue(switched['ok'], switched)
-        self.assertTrue(switched['data']['restarted'])
+        self.assertNotIn('restarted', switched['data'])
         self.assertTrue(switched['data']['size_ready'])
         self.assertEqual(size(second_hwnd), (1280, 720))
         self.assertFalse(psutil.pid_exists(started['data']['pid']))
         task_processes = [child for child in psutil.Process(self.process.pid).children()
-                          if child.cmdline()[-1:] == [f'--task={first_name}']]
-        self.assertEqual(len(task_processes), 1)
+                          if f'--profile={first_name}' in child.cmdline()]
+        self.assertEqual(len(task_processes), 0)
         self.assertTrue(IsWindow(first_hwnd) and IsWindow(second_hwnd))
         schema = self.request('schema', config=first_name, task='Script')['data']
         self.assertEqual(schema['window_target'], second)
@@ -621,8 +598,8 @@ PumpMessages()
         self.assertTrue(sync['ok'], sync)
         self.assertEqual(sync['data']['primary'], first)
         self.addCleanup(self.request, 'mouse_sync_end')
-        self.assertFalse(self.request('start', config=first_name)['ok'])
-        self.assertFalse(self.request('start', config=other_name)['ok'])
+        self.assertFalse(self.request('start', config=first_name, task='Orochi')['ok'])
+        self.assertFalse(self.request('start', config=other_name, task='Orochi')['ok'])
         self.assertFalse(self.request('select_desktop_window', config=first_name, target=first)['ok'])
         self.assertEqual(size(first_hwnd), first_before_sync)
         stopped = self.request('mouse_sync_end')
@@ -677,9 +654,9 @@ PumpMessages()
         expected_size = (expected_width, (expected_width * 9 + 8) // 16)
         self.assertEqual(size(first_hwnd), expected_size)
         self.assertEqual(size(third_hwnd), expected_size)
-        self.assertTrue(self.request('start', config=other_name)['ok'])
+        self.assertTrue(self.request('start', config=other_name, task='Orochi')['ok'])
         self.assertTrue(self.request('stop', config=other_name)['ok'])
-        started = self.request('start', config=first_name)
+        started = self.request('start', config=first_name, task='Orochi')
         self.assertTrue(started['ok'], started)
         duplicate = self.request('close_windows', targets=[second, second])
         self.assertFalse(duplicate['ok'], duplicate)
@@ -697,7 +674,7 @@ PumpMessages()
         self.assertFalse(IsWindow(second_hwnd))
         self.assertFalse(IsWindow(third_hwnd))
         self.assertFalse(self.request('preview', config=first_name, mode='candidate', target=second)['ok'])
-        self.assertFalse(self.request('start', config=first_name)['ok'])
+        self.assertFalse(self.request('start', config=first_name, task='Orochi')['ok'])
         self.assertFalse(self.request('select_desktop_window', config=first_name, target=second)['ok'])
         self.assertTrue(IsWindow(first_hwnd))
 
@@ -729,8 +706,53 @@ PumpMessages()
     def test_stopping_idle_config_is_safe(self):
         self.assertTrue(self.request('stop', config='oas1')['ok'])
 
+    def test_legacy_schedule_is_removed_on_startup_and_config_writes(self):
+        path = self.fixture / 'config/legacy.json'
+
+        def check_profile(name, favorite=True):
+            data = json.loads((self.fixture / 'config' / f'{name}.json').read_text('utf-8'))
+            self.assertEqual(data['orochi']['scheduler'], {'enable': favorite})
+            self.assertNotIn('tasks_config_reset', data['restart'])
+            for task in data.values():
+                if isinstance(task, dict) and 'scheduler' in task:
+                    self.assertEqual(set(task['scheduler']), {'enable'})
+            return data
+
+        data = check_profile('legacy')
+        self.assertTrue(data['exploration']['scrolls']['scrolls_enable'])
+        self.assertTrue(self.request('set', config='legacy', task='Orochi',
+                                     group='scheduler', argument='enable', value=False)['ok'])
+        data = check_profile('legacy', favorite=False)
+        self.assertTrue(data['exploration']['scrolls']['scrolls_enable'])
+        data['orochi']['scheduler']['next_run'] = '2099-01-01 00:00:00'
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertTrue(self.request('copy', config='legacy', new_name='legacy_copy')['ok'])
+        self.assertTrue(check_profile('legacy_copy', favorite=False)['exploration']['scrolls']['scrolls_enable'])
+        self.assertTrue(self.request('create', config='legacy_new')['ok'])
+        check_profile('legacy_new', favorite=False)
+        self.assertTrue(self.request('set', config='legacy', task='Orochi',
+                                     group='scheduler', argument='enable', value=True)['ok'])
+        check_profile('legacy')
+
+    def test_manual_task_runs_twice_even_with_a_future_legacy_schedule(self):
+        self.assertTrue(self.request('create', config='manual_once')['ok'])
+        path = self.fixture / 'config/manual_once.json'
+        profile = json.loads(path.read_text('utf-8'))
+        profile['orochi']['scheduler']['next_run'] = '2099-01-01 00:00:00'
+        path.write_text(json.dumps(profile), encoding='utf-8')
+        before = path.read_bytes()
+        for _ in range(2):
+            started = self.request('start', config='manual_once', task='Orochi')
+            self.assertTrue(started['ok'], started)
+            while True:
+                event = self.output.get(timeout=15)
+                if event.get('event') == 'state' and event['config'] == 'manual_once' and event['state'] == 0:
+                    break
+            self.assertFalse(psutil.pid_exists(started['data']['pid']))
+            self.assertEqual(path.read_bytes(), before)
+
     def test_task_start_duplicate_rejection_and_stop_cleanup(self):
-        result = self.request('start', config='oas1')
+        result = self.request('start', config='oas1', task='Orochi')
         self.assertTrue(result['ok'], result)
         pid = result['data']['pid']
         self.assertTrue(psutil.pid_exists(pid))
@@ -747,13 +769,13 @@ PumpMessages()
                 logged = True
                 break
         self.assertTrue(logged, 'Task did not produce its expected log event')
-        self.assertFalse(self.request('start', config='oas1')['ok'])
+        self.assertFalse(self.request('start', config='oas1', task='Orochi')['ok'])
         self.assertTrue(self.request('stop', config='oas1')['ok'])
         self.assertFalse(psutil.pid_exists(pid))
 
     def test_z_shutdown_reaps_active_task(self):
         name = self.request('create', config='shutdown-test')['data']['selected']
-        result = self.request('start', config=name)
+        result = self.request('start', config=name, task='Orochi')
         self.assertTrue(result['ok'], result)
         pid = result['data']['pid']
         self.assertTrue(self.request('shutdown')['ok'])

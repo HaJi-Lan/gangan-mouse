@@ -16,14 +16,14 @@ from scrolls_cycle import (
     desktop_manages_setting, install_config_models, task_schema, set_task_arg)
 
 
-def run_task(root, name, emit):
+def run_task(root, name, task, emit):
     os.chdir(root)
     sys.path.insert(0, root)
     # A spawned task must never write to the parent's JSON protocol pipe.
     sys.stdout = sys.stderr
     install_config_models()
     from module.logger import set_file_logger, set_func_logger
-    set_file_logger(name=name)
+    set_file_logger(name=name, do_cleanup=True)
     set_func_logger(lambda text: emit(dict(event='log', config=name, text=str(text))))
     from native_backend import install_native_backend
     native = install_native_backend()
@@ -38,7 +38,11 @@ def run_task(root, name, emit):
         def put(self, value):
             emit(dict(event='task', config=name, data=value))
     script.state_queue = StateQueue()
-    script.loop()
+    from module.logger import logger
+    logger.info(f'启动任务：{task}')
+    success = script.run(task)
+    logger.info(f'本轮{"结束" if success else "运行失败"}：{task}')
+    return success
 
 
 class Runtime:
@@ -50,7 +54,7 @@ class Runtime:
         from native_config import install_native_config
         self.native_config = install_native_config()
         from module.config.config import Config
-        from module.config.utils import convert_to_underscore
+        from module.config.utils import convert_to_underscore, migrate_legacy_schedule
         os.chdir(self.root)
         self.Config = Config
         self.menu = task_selection()
@@ -61,6 +65,11 @@ class Runtime:
         self.mouse_sync_active = False
         self.preview_task = None
         self.annotator = None
+        for name in ['template', *self.list_configs()]:
+            try:
+                migrate_legacy_schedule(Path(self.root) / 'config' / f'{name}.json')
+            except (OSError, ValueError) as exc:
+                self.emit(dict(event='log', config=name, text=f'清理旧排期失败：{exc}'))
         if serve_annotator:
             try:
                 self.annotator = subprocess.Popen(
@@ -74,8 +83,7 @@ class Runtime:
         self.check_name(name)
         if name not in self.list_configs():
             raise ValueError('配置不存在')
-        # Reload before each edit so task-written schedules are not replaced by
-        # an old GUI snapshot.
+        # Reload before each edit to pick up task-written settings.
         return self.Config(name)
 
     def task_switches(self, config):
@@ -109,8 +117,10 @@ class Runtime:
 
     def save_new_config(self, name, data):
         from module.config.atomicwrites import atomic_write
+        from module.config.utils import remove_legacy_schedule
 
         path = Path(self.root) / 'config' / f'{name}.json'
+        remove_legacy_schedule(data)
         data['config_name'] = name
         data['running_task'] = ''
         data.setdefault('script', {}).setdefault('desktop', {})['window_target'] = ''
@@ -326,7 +336,7 @@ class Runtime:
             source.unlink()
             return dict(configs=remaining, deleted=name)
         if command == 'start':
-            return self.start(name, self.config(name))
+            return self.start(name, self.config(name), request.get('task'))
         if command == 'stop':
             self.stop(name)
             return True
@@ -408,22 +418,21 @@ class Runtime:
             from module.device.method.desktop_impl import desktop_resize_selected_window
             size_ready = desktop_resize_selected_window(target)
         if target == config.script.desktop.window_target:
-            return dict(config=name, window_target=target, restarted=False, size_ready=size_ready)
+            return dict(config=name, window_target=target, size_ready=size_ready)
         running = name in self.processes
         if running:
             self.stop(name)
             config = self.config(name)
-        # Reload after stopping so the outgoing task's last schedule writes survive.
         config.script.desktop.window_target = target
         config.save()
-        if running:
-            try:
-                self.start(name, config)
-            except (OSError, RuntimeError, ValueError) as exc:
-                raise RuntimeError(f'已保存窗口选择，配置启动失败：{exc}') from exc
-        return dict(config=name, window_target=target, restarted=running, size_ready=size_ready)
+        return dict(config=name, window_target=target, size_ready=size_ready)
 
-    def start(self, name, config):
+    def start(self, name, config, task):
+        if not isinstance(task, str) or task in ('Script', 'GlobalGame') or not any(
+                task in tasks for tasks in self.menu.values()):
+            raise ValueError('请选择要启动的任务')
+        if task == 'MemoryScrolls' and not config.exploration.scrolls.scrolls_enable:
+            raise ValueError('请先开启绘卷模式')
         if name in self.processes:
             raise ValueError('该配置已在运行')
         desktop = config.script.desktop
@@ -445,7 +454,7 @@ class Runtime:
             if not ensure_ocr_server_started():
                 raise RuntimeError('OCR 服务未就绪，请检查日志')
         process = subprocess.Popen([sys.executable, '-u', str(Path(__file__).resolve()),
-                                    '--root', self.root, f'--task={name}'],
+                                    '--root', self.root, f'--profile={name}', f'--task={task}'],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, encoding='utf-8',
                                    errors='replace',
@@ -501,6 +510,8 @@ class Runtime:
                 process.wait(timeout=2)
             for reader in readers:
                 reader.join(timeout=1)
+            while not events.empty():
+                self.emit(events.get_nowait())
             process.stdin.close()
             process.stdout.close()
             process.stderr.close()
@@ -547,6 +558,7 @@ class Runtime:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', required=True)
+    parser.add_argument('--profile')
     parser.add_argument('--task')
     parser.add_argument('--annotator', action='store_true')
     args = parser.parse_args()
@@ -562,8 +574,7 @@ def main():
     runtime = None
     try:
         if args.task:
-            run_task(args.root, args.task, emit)
-            return 0
+            return 0 if run_task(args.root, args.profile, args.task, emit) else 1
         runtime = Runtime(args.root, emit, args.annotator)
         emit(dict(event='ready', protocol=1))
         incoming = queue.Queue()
@@ -600,7 +611,7 @@ def main():
     except Exception as exc:
         traceback.print_exc(file=sys.stderr)
         if args.task:
-            emit(dict(event='log', config=args.task, text='任务失败：' + str(exc)))
+            emit(dict(event='log', config=args.profile, text='任务失败：' + str(exc)))
         else:
             emit(dict(event='fatal', error=str(exc)))
         return 1

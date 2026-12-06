@@ -10,13 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class TaskRecoveryTests(unittest.TestCase):
-    def test_idle_navigation_and_soul_overflow_recovery(self):
+    def test_soul_overflow_cleanup_requires_manual_start(self):
         code = r'''
 import json
 import os
 import sys
 from contextlib import ExitStack
-from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -34,11 +33,9 @@ from task_policy import install_runtime_policy, task_selection
 
 install_config_models()
 from module.config.config import ConfigModel
-from module.exception import GameStuckError
-from tasks.GameUi.page import page_main, page_shikigami_records
+from tasks.GameUi.page import page_shikigami_records
 from tasks.GotoMain import script_task as goto_main
 from tasks.SoulsTidy import script_task as souls_tidy
-from tasks.Utils.post_diagnotor import PostDiagnotor
 import script
 
 with ExitStack() as stack:
@@ -46,7 +43,6 @@ with ExitStack() as stack:
     if sys.argv[1]:
         native = NativeClient(sys.argv[1])
         stack.callback(native.close)
-        assert 'schedule' in native.features
     original_load = script.load_module
     loaded = []
 
@@ -58,8 +54,7 @@ with ExitStack() as stack:
     stack.enter_context(patch.object(script, 'load_module', load))
     runtime_script = install_runtime_policy(native)
     from module.config.config import Config
-    for tasks in task_selection().values():
-        assert 'GotoMain' not in tasks and 'SoulsTidy' not in tasks
+    assert 'SoulsTidy' in task_selection()['Soul Zones']
 
     temp = stack.enter_context(TemporaryDirectory())
     profile = Path(temp) / 'fixture.json'
@@ -74,30 +69,12 @@ with ExitStack() as stack:
         json.dumps(data, default=str), encoding='utf-8')))
 
     runner = runtime_script('fixture')
-    runner.device = SimpleNamespace(screenshot=Mock(), image=object())
-    runner.wait_until = Mock(return_value=True)
-    visit = stack.enter_context(patch.object(goto_main.ScriptTask, 'goto_page'))
-    stack.enter_context(patch.object(goto_main.ScriptTask, 'check_costume'))
-    due = datetime.now() + timedelta(minutes=1)
-    assert runner._wait_goto_main(due)
-    visit.assert_called_once_with(page_main)
-    runner.wait_until.assert_called_once_with(due)
-
-    assert runner.config.get_next().command == 'Orochi'
+    runner.device = SimpleNamespace(screenshot=Mock(), image=object(),
+                                    stuck_record_clear=Mock(), click_record_clear=Mock(),
+                                    app_is_running=Mock(return_value=True))
+    assert runner.config.task_call('SoulsTidy') is False
+    assert Config('fixture').souls_tidy.overflow_requested_at is None
     assert not runner.config.souls_tidy.simple_tidy.enable_maneki
-    stack.enter_context(patch.object(PostDiagnotor, 'I_ST_SOUL_OVERFLOW', SimpleNamespace(match=lambda _: True)))
-    stack.enter_context(patch.object(PostDiagnotor, 'I_UI_CONFIRM_SAMLL', SimpleNamespace(match=lambda _: True)))
-    for _ in range(2):
-        runner.exception_handler(GameStuckError(), 'Orochi')
-    config = Config('fixture')
-    assert config.souls_tidy.overflow_requested_at is not None
-    config.model.restart.scheduler.enable = True
-    config.model.restart.scheduler.priority = 10
-    for rule in ('Filter', 'FIFO', 'Priority'):
-        config.model.script.optimization.schedule_rule = rule
-        config.update_scheduler()
-        assert [task.command for task in config.pending_task] == ['Restart', 'SoulsTidy', 'Orochi']
-
     stack.enter_context(patch.object(souls_tidy.ScriptTask, 'check_costume'))
     stack.enter_context(patch.object(souls_tidy.ScriptTask, 'appear', return_value=True))
     dismiss = stack.enter_context(patch.object(souls_tidy.ScriptTask, 'appear_then_click', return_value=True))
@@ -109,8 +86,8 @@ with ExitStack() as stack:
     dismiss.assert_called_once_with(souls_tidy.ScriptTask.I_UI_CONFIRM_SAMLL)
     visit.assert_called_once_with(page_shikigami_records, skip_first_screenshot=False)
     tidy.assert_called_once_with()
-    assert Config('fixture').get_next().command == 'Orochi'
-    assert loaded == ['GotoMain', 'SoulsTidy']
+    assert Config('fixture').souls_tidy.overflow_requested_at is None
+    assert loaded == ['SoulsTidy']
 '''
         executables = ['']
         if os.environ.get('GANGAN_TEST_NATIVE'):

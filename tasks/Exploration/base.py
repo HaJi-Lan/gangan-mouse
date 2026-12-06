@@ -407,9 +407,24 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
 
     #
     def check_exit(self) -> bool:
-        # True 表示要退出这个任务
+        if self.round_limit_reached():
+            return True
         self.activate_realm_raid(self._config.scrolls, self._config.exploration_config)
         return False
+
+    def round_limit_reached(self) -> bool:
+        settings = self._config.exploration_config
+        if 0 < settings.minions_cnt <= self.minions_cnt:
+            logger.info(f'探索已完成 {self.minions_cnt} 次挑战')
+            return True
+        if self.limit_time and datetime.now() - self.start_time >= self.limit_time:
+            logger.info('探索已达到本轮时限')
+            return True
+        return False
+
+    def take_over_exploration_battle(self):
+        if self.check_take_over_battle(is_screenshot=False, config=self._config.general_battle_config):
+            self.minions_cnt += 1
 
     def quit_explore(self):
         logger.info('Quit explore')

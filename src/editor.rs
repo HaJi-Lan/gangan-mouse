@@ -47,7 +47,7 @@ pub struct Editor {
     queue: VecDeque<(Key, Draft)>,
     active: Option<(String, Key, Draft)>,
     next_id: u64,
-    start_after: Option<String>,
+    start_after: Option<(String, String)>,
     pub saved: usize,
 }
 
@@ -61,14 +61,14 @@ impl Editor {
         else { self.drafts.insert(key, draft); }
     }
     pub fn discard(&mut self, config: &str) { self.drafts.retain(|k, _| k.config != config); }
-    pub fn begin(&mut self, config: &str, start: bool) -> Result<(), String> {
+    pub fn begin(&mut self, config: &str, task: Option<&str>) -> Result<(), String> {
         if self.busy() { return Err("正在保存，请稍候。".into()); }
         let selected: Vec<_> = self.drafts.iter().filter(|(k, _)| k.config == config)
             .map(|(k, d)| (k.clone(), d.clone())).collect();
         for (_, draft) in &selected { draft.parsed()?; }
         self.queue = selected.into();
         self.saved = 0;
-        self.start_after = start.then(|| config.to_string());
+        self.start_after = task.map(|task| (config.to_owned(), task.to_owned()));
         Ok(())
     }
     pub fn next_request(&mut self) -> Option<Value> {
@@ -91,7 +91,7 @@ impl Editor {
         true
     }
     pub fn cancel(&mut self) { self.active = None; self.queue.clear(); self.start_after = None; }
-    pub fn take_start(&mut self) -> Option<String> {
+    pub fn take_start(&mut self) -> Option<(String, String)> {
         if self.busy() { None } else { self.start_after.take() }
     }
 }
@@ -106,7 +106,7 @@ mod tests {
         let mut editor = Editor::default();
         for task in ["Exploration", "RealmRaid"] { editor.change(key(task), draft(json!("12")), &json!(0)); }
         assert_eq!(editor.count("a"), 2);
-        editor.begin("a", true).unwrap();
+        editor.begin("a", Some("RealmRaid")).unwrap();
         let request = editor.next_request().unwrap();
         assert_eq!(request["value"], 12);
         assert!(editor.take_start().is_none());
@@ -115,13 +115,13 @@ mod tests {
         let request = editor.next_request().unwrap();
         assert!(editor.acknowledge(request["id"].as_str(), true));
         assert_eq!(editor.count("a"), 0);
-        assert_eq!(editor.take_start().as_deref(), Some("a"));
+        assert_eq!(editor.take_start(), Some(("a".into(), "RealmRaid".into())));
     }
     #[test]
     fn failure_keeps_unsaved_values_and_never_starts() {
         let mut e = Editor::default();
         for task in ["a", "b"] { e.change(key(task), draft(json!("2")), &json!(0)); }
-        e.begin("a", true).unwrap();
+        e.begin("a", Some("RealmRaid")).unwrap();
         let first = e.next_request().unwrap();
         assert!(!e.acknowledge(Some("stale"), true));
         assert!(e.acknowledge(first["id"].as_str(), true));
@@ -137,7 +137,7 @@ mod tests {
         e.change(key("a"), draft(json!("1.5")), &json!(0));
         let mut other = key("b"); other.config = "b".into();
         e.change(other, draft(json!(3)), &json!(0));
-        assert!(e.begin("a", false).is_err());
+        assert!(e.begin("a", None).is_err());
         assert!(e.next_request().is_none());
         e.discard("a");
         assert_eq!(e.count("b"), 1);
@@ -146,7 +146,7 @@ mod tests {
     fn old_ack_cannot_erase_a_newer_value() {
         let mut e = Editor::default();
         e.change(key("a"), draft(json!("2")), &json!(0));
-        e.begin("a", false).unwrap(); let request = e.next_request().unwrap();
+        e.begin("a", None).unwrap(); let request = e.next_request().unwrap();
         e.change(key("a"), draft(json!("3")), &json!(0));
         e.acknowledge(request["id"].as_str(), true);
         assert_eq!(e.value(&key("a")), Some(&json!("3")));
@@ -160,7 +160,7 @@ mod tests {
         e.change(collection, draft(json!("2")), &json!(0));
         e.change(individual, draft(json!("3")), &json!(0));
         assert_eq!(e.count("a"), 1);
-        e.begin("a", false).unwrap();
+        e.begin("a", None).unwrap();
         let request = e.next_request().unwrap();
         assert_eq!(request["task"], "RealmRaid");
         assert_eq!(request["group"], "general_battle_config");

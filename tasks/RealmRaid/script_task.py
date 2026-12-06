@@ -3,7 +3,7 @@
 # github https://github.com/runhey
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import cv2
 from cached_property import cached_property
@@ -450,9 +450,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
             base = 0
         count = self.read_ticket_count()
         if count is None:
-            logger.warning('个人突破券数量无法确认，5 分钟后重试')
-            self.set_next_run(task='RealmRaid', success=False, server=False,
-                              target=datetime.now() + timedelta(minutes=5))
+            logger.warning('个人突破券数量无法确认，结束本轮')
             try:
                 self.device.save_screenshot(genre='realm_raid_ticket_unreadable', interval=0)
             except Exception as error:

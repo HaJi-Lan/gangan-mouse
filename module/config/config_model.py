@@ -97,6 +97,7 @@ class ConfigModel(ConfigBase):
             super().__init__()
             return
         data = self.read_json(config_name)
+        remove_legacy_schedule(data)
         data["config_name"] = config_name
         super().__init__(**data)
 
@@ -174,7 +175,9 @@ class ConfigModel(ConfigBase):
 
         :return:
         """
-        self.write_json(self.config_name, self.model_dump())
+        data = self.model_dump()
+        remove_legacy_schedule(data)
+        self.write_json(self.config_name, data)
 
     @staticmethod
     def type(key: str) -> str:
@@ -245,7 +248,7 @@ class ConfigModel(ConfigBase):
             for key, value in sch["properties"].items():
                 if 'items' in value:
                     properties[key] = re.search(r"/([^/]+)$", value['items']['$ref']).group(1)
-                else:
+                elif '$ref' in value:
                     properties[key] = re.search(r"/([^/]+)$", value['$ref']).group(1)
 
             for key, value in properties.items():
@@ -287,7 +290,8 @@ class ConfigModel(ConfigBase):
                 for group_name in groups.keys():
                     if group_name in key:
                         groups_value[key] = groups[group_name]
-            result[key] = merge_value(groups_value[key], value, schema["$defs"])
+            if key in groups_value:
+                result[key] = merge_value(groups_value[key], value, schema["$defs"])
 
         return result
 
@@ -335,12 +339,6 @@ class ConfigModel(ConfigBase):
             logger.error(f'Set arg {task}.{group}.{argument}.{value} failed')
             return False
 
-        # XXX temp implementation to enable oasx control the datetime configuration globally rather than a single task
-        if task == "restart" and group == "task_config" and argument == "reset_task_datetime_enable" and value == True:
-            date_time = self.restart.task_config.reset_task_datetime
-            logger.info(f"reset_task_datetime={date_time}")
-            self.reset_datetime_for_all_enabled_tasks(date_time)
-
         # 设置参数
         try:
             setattr(group_object, argument, value)
@@ -379,36 +377,6 @@ class ConfigModel(ConfigBase):
         except ValidationError as e:
             logger.error(e)
             return False
-
-    def replace_next_run(self, d, dt: datetime):
-        for k, v in d.items():
-            if isinstance(v, dict):
-                self.replace_next_run(v, dt=dt)
-            elif k == "next_run":
-                d[k] = dt
-                # convert value to datetime if it's a str
-                if isinstance(v, str):
-                    current_time = datetime.strptime(v, "%Y-%m-%d %H:%M:%S")
-                    if current_time != dt:
-                        d[k] = dt.strftime("%Y-%m-%d %H:%M:%S")
-                # already a datetime value
-                elif isinstance(v, datetime) and v != dt:
-                    d[k] = dt.strftime("%Y-%m-%d %H:%M:%S")
-
-    def reset_datetime_for_all_enabled_tasks(self, task_datetime: datetime):
-        logger.warn(f"trying to reset datetime of all tasks to: {task_datetime}")
-        # logger.info(f"current config: {self.dict()}")
-        data = self.dict()
-        self.replace_next_run(data, task_datetime)
-        # logger.info(f"new config: {data}")
-
-        # write to json config  file
-        self.write_json(self.config_name, data)
-
-        # reload from the newly modified json config file
-        data = self.read_json(self.config_name)
-        super().__init__(**data)
-
 
 if __name__ == "__main__":
     try:

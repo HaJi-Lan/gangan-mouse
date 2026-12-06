@@ -60,12 +60,11 @@ class GoryouTicketsTests(unittest.TestCase):
         self.run_task(task)
         task.run_general_battle.assert_called_once()
 
-    def test_repeated_empty_read_retries_without_daily_success(self):
+    def test_repeated_empty_read_ends_without_scheduling(self):
         task = self.task([('', .99)] * 5)
         self.run_task(task)
         task.run_general_battle.assert_not_called()
-        self.assertFalse(task.set_next_run.call_args.kwargs['success'])
-        self.assertNotIn('finish', task.set_next_run.call_args.kwargs)
+        task.set_next_run.assert_not_called()
 
     def test_zero_is_confirmed_on_three_fresh_frames(self):
         task = self.task([('0', .99)] * 3)
@@ -87,7 +86,7 @@ class GoryouTicketsTests(unittest.TestCase):
     def test_unreadable_after_battle_does_not_claim_no_tickets(self):
         task = self.task([('2', .99)] * 2 + [('0', .99)] * 5, limit=3)
         self.run_task(task)
-        self.assertFalse(task.set_next_run.call_args.kwargs['success'])
+        task.set_next_run.assert_not_called()
         self.assertEqual(task.current_count, 1)
 
     def test_last_ticket_reaches_confirmed_zero(self):
@@ -96,11 +95,11 @@ class GoryouTicketsTests(unittest.TestCase):
         self.assertEqual(task.current_count, 1)
         self.assertTrue(task.set_next_run.call_args.kwargs['finish'])
 
-    def test_navigation_failure_is_retried_without_finishing(self):
+    def test_navigation_failure_ends_without_scheduling(self):
         task = self.task([])
         task.goto_page.side_effect = GamePageUnknownError('cannot enter goryou')
         self.run_task(task)
-        self.assertFalse(task.set_next_run.call_args.kwargs['success'])
+        task.set_next_run.assert_not_called()
 
     def test_single_false_zero_is_rechecked_before_battle(self):
         task = self.task([('0', .99), ('93', .99), ('93', .99)])
@@ -113,7 +112,7 @@ class GoryouTicketsTests(unittest.TestCase):
         task.appear.side_effect = None
         with patch('tasks.GoryouRealm.script_task.monotonic', side_effect=[0, 31]):
             self.run_task(task)
-        self.assertFalse(task.set_next_run.call_args.kwargs['success'])
+        task.set_next_run.assert_not_called()
 
     def test_challenge_button_that_never_starts_battle_is_retried(self):
         task = self.task([('93', .99)] * 2)
@@ -121,7 +120,7 @@ class GoryouTicketsTests(unittest.TestCase):
         with patch('tasks.GoryouRealm.script_task.monotonic', side_effect=[0, 0, 0, 0, 0, 0, 31]):
             self.run_task(task)
         task.run_general_battle.assert_not_called()
-        self.assertFalse(task.set_next_run.call_args.kwargs['success'])
+        task.set_next_run.assert_not_called()
 
 
 if __name__ == '__main__':

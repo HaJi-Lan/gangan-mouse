@@ -317,7 +317,7 @@ impl Desktop {
                                 self.groups = data["groups"].clone();
                             }
                         }
-                        "start" => { self.message = "配置已启动".into(); },
+                        "start" => { self.message = "任务已启动".into(); },
                         "stop" => self.message = "配置已停止".into(),
                         "desktop_windows" => {
                             if let Ok(windows) = serde_json::from_value(data["windows"].clone()) {
@@ -405,9 +405,7 @@ impl Desktop {
                             if data["size_ready"] == false {
                                 self.error = Some("窗口客户区未能调整到 1280 × 720".into());
                             }
-                            self.message = if data["restarted"] == true {
-                                "已切换目标，配置已重新开始调度"
-                            } else if data["window_target"] == "" {
+                            self.message = if data["window_target"] == "" {
                                 "已解除窗口绑定"
                             } else if data["size_ready"] == true {
                                 "已选择桌面窗口，客户区为 1280 × 720"

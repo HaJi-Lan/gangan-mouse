@@ -85,6 +85,13 @@ try {
         }
         throw
     }
+    if ($taskHadPrevious) {
+        try {
+            Remove-Item -LiteralPath $taskPreviousExe -ErrorAction Stop
+        } catch {
+            Write-Warning "Could not remove the previous executable at $taskPreviousExe. $($_.Exception.Message)"
+        }
+    }
     Write-Host "Build completed: $projectRoot\GanganMouse.exe"
 } catch {
     Write-Host ($_ | Out-String)

@@ -29,8 +29,6 @@ pub(super) enum Step {
     FrogHistory,
     FrogResult,
     FrogBet,
-    PlanFrog { hour: u8, tomorrow: bool },
-    DelayPending,
     AppRunning,
     DesktopWindow,
     OwnWindow,
@@ -38,7 +36,6 @@ pub(super) enum Step {
     StopDesktop,
     StartAndLogin,
     RestartFailed,
-    PlanStamina { hour: u8, tomorrow: bool },
 }
 
 fn step<T: DeserializeOwned, R: BufRead, W: Write>(io: &mut TaskIo<R, W>, step: Step) -> Result<T> {
@@ -393,30 +390,16 @@ fn frog<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
             idle = Instant::now();
         }
     }
-    let hour: u8 = io.call(Action::LocalHour)?;
-    let (hour, tomorrow) = match hour {
-        10..=19 => ((hour / 2) * 2 + 4, false),
-        20..=21 => (0, true),
-        22..=23 => (12, true),
-        _ => (12, false),
-    };
-    step(io, Step::PlanFrog { hour, tomorrow })
+    Ok(())
 }
 
 #[derive(Deserialize)]
 struct RestartSettings {
     force_restart: bool,
-    harvest_stamina: bool,
-    weekday: u8,
-    hour: u8,
 }
 
 fn restart<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     let settings: RestartSettings = io.call(Action::Settings)?;
-    if settings.weekday == 2 && (6..=8).contains(&settings.hour) {
-        step::<(), _, _>(io, Step::DelayPending)?;
-        return io.call(Action::Schedule { finish: true });
-    }
     if settings.force_restart {
         if step::<bool, _, _>(io, Step::DesktopWindow)? && !step::<bool, _, _>(io, Step::OwnWindow)?
             && !step::<bool, _, _>(io, Step::StopDesktop)?
@@ -438,16 +421,6 @@ fn restart<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     }
     if !ready {
         return step(io, Step::RestartFailed);
-    }
-    io.call::<()>(Action::Schedule { finish: true })?;
-    if settings.harvest_stamina {
-        let hour: u8 = io.call(Action::LocalHour)?;
-        let (hour, tomorrow) = match hour {
-            0..=11 => (12, false),
-            12..=19 => (20, false),
-            _ => (12, true),
-        };
-        step::<(), _, _>(io, Step::PlanStamina { hour, tomorrow })?;
     }
     Ok(())
 }

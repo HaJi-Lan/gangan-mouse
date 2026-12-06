@@ -1,11 +1,11 @@
 """Game operations for the Rust activities and restart workflows."""
-from datetime import datetime, time, timedelta
+from datetime import datetime
 
 from module.exception import (
     GameNotRunningError, GameStuckError, GameTooManyClickError, RequestHumanTakeover,
 )
 from module.logger import logger
-from native_tasks import NativeTask, duration_seconds
+from native_tasks import NativeTask
 
 
 class ActivityTask(NativeTask):
@@ -41,10 +41,8 @@ class ActivityTask(NativeTask):
         if command == 'FrogBoss':
             return self.config.model.frog_boss.frog_boss_config.strategy_frog == self._native_module.Strategy.Oas
         if command == 'Restart':
-            self._native_restart_now = datetime.now()
-            return dict(force_restart=self.config.script.desktop.restart_when_window_exists,
-                        harvest_stamina=self.config.restart.harvest_config.enable_ap,
-                        weekday=self._native_restart_now.weekday(), hour=self._native_restart_now.hour)
+            return dict(force_restart=self.config.script.desktop.restart_when_window_exists
+                        and not self.device.desktop_window_target())
         raise ValueError(f'Unknown activity settings: {command}')
 
     def _native_rule(self, name):
@@ -109,17 +107,8 @@ class ActivityTask(NativeTask):
             self.detect()
         elif op == 'frog_bet':
             self.do_bet()
-        elif op == 'plan_frog':
-            offset = duration_seconds(self.config.model.frog_boss.frog_boss_config.before_end_frog)
-            target = datetime.now().replace(hour=step['hour'], minute=0, second=0, microsecond=0)
-            self.set_next_run(task=self.native_command, target=target + timedelta(
-                days=step['tomorrow'], seconds=-offset))
-        elif op == 'delay_pending':
-            target = self._native_restart_now.replace(hour=9, minute=0, second=0, microsecond=0)
-            for task in self.config.pending_task:
-                self.set_next_run(task=task.command, target=target)
         elif op == 'app_running':
-            return bool(self.device.app_is_running())
+            return not self.device.desktop_window_target() and bool(self.device.app_is_running())
         elif op == 'desktop_window':
             return bool(self.device.desktop_window_exists())
         elif op == 'own_window':
@@ -138,9 +127,6 @@ class ActivityTask(NativeTask):
             return True
         elif op == 'restart_failed':
             raise RequestHumanTakeover('桌面客户端无法启动或关闭，请检查客户端进程')
-        elif op == 'plan_stamina':
-            self.custom_next_run(task=self.native_command, custom_time=time(step['hour']),
-                                 time_delta=int(step['tomorrow']))
         else:
             raise ValueError(f'Unknown activity operation: {op}')
         return None

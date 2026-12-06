@@ -14,6 +14,8 @@ struct LegResult {
     interrupted: bool,
     requested: Option<Phase>,
     depleted: bool,
+    #[serde(default)]
+    finish_if_same: bool,
 }
 
 #[derive(Serialize)]
@@ -46,6 +48,9 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
         } else {
             result.requested.unwrap_or(phase)
         };
+        if result.finish_if_same && next == phase {
+            break;
+        }
         let seconds = if next != phase {
             step(io, Step::Transition { from: phase, to: next })?
         } else if phase == Phase::RealmRaid {

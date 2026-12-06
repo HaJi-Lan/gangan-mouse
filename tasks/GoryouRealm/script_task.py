@@ -24,9 +24,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, GoryouRealmAssets):
             self._retry_later(str(error))
 
     def _retry_later(self, reason):
-        logger.warning(f'GoryouRealm incomplete: {reason}; retry in 5 minutes')
-        self.set_next_run(task='GoryouRealm', success=False, server=False,
-                          target=datetime.now() + timedelta(minutes=5))
+        logger.warning(f'GoryouRealm ended early: {reason}')
         raise TaskEnd
 
     def read_ticket_count(self, previous=None):

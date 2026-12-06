@@ -5,7 +5,6 @@ mod ocr;
 mod ctc;
 mod vision;
 mod preprocess;
-mod scheduler;
 pub(crate) mod config_file;
 #[cfg(windows)]
 mod gdi;
@@ -67,9 +66,8 @@ pub fn serve() -> Result<(), String> {
 
 fn execute(r: &Value, data: &[u8], ocr: &mut ocr::OcrEngine, matcher: &mut vision::Matcher) -> Result<(Value, Vec<u8>), String> {
     match r["command"].as_str().unwrap_or("") {
-        "ping" => Ok((json!({"ok":true,"protocol":1,"features":["schedule","task_worker","sougenbi","goryou_realm","moon_sea","orochi","dungeons","farming","exploration","realm_raid","scrolls","guild","activities","config_file","shared_frame","desktop_input"]}), vec![])),
+        "ping" => Ok((json!({"ok":true,"protocol":1,"features":["task_worker","sougenbi","goryou_realm","moon_sea","orochi","dungeons","farming","exploration","realm_raid","scrolls","guild","activities","config_file","shared_frame","desktop_input"]}), vec![])),
         "config_read" | "config_write" => config_file::execute(r, data),
-        "schedule" => Ok((scheduler::schedule(serde_json::from_value(r.clone()).map_err(|err| err.to_string())?), vec![])),
         "ctc_decode" => Ok((json!({"ok":true,"results":ctc::decode(r,data)?}),vec![])),
         "ocr_filter_boxes" => {
             let boxes=preprocess::filter_boxes(data,number(r,"width")?,number(r,"height")?)?;

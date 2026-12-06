@@ -22,6 +22,7 @@ upstream = next(path for path in (root / 'runtime/upstream', root / 'OAS', root)
 os.chdir(upstream)
 sys.path.insert(0, os.getcwd())
 from scrolls_cycle import install_config_models
+from module.config.utils import remove_legacy_schedule
 install_config_models()
 import module.config.config as config_module
 import script
@@ -29,7 +30,8 @@ from task_policy import install_runtime_policy
 data = config_module.ConfigModel().model_dump(mode='json')
 data['config_name'] = 'fixture'
 data['exploration']['scrolls']['scrolls_enable'] = True
-data['memory_scrolls']['scheduler']['enable'] = True
+data['memory_scrolls']['scheduler']['enable'] = False
+remove_legacy_schedule(data)
 upstream = Path.cwd()
 with tempfile.TemporaryDirectory(prefix='oas-scrolls-supervisor-') as tmp:
     os.chdir(tmp)
@@ -51,9 +53,6 @@ with tempfile.TemporaryDirectory(prefix='oas-scrolls-supervisor-') as tmp:
             runner.config_name = 'fixture'
             assert runner.run('MemoryScrolls')
             assert phases == ['Exploration']
-            assert 'config' not in runner.__dict__
-            # Exactly what upstream Script.loop() does after run() returns.
-            runner.config.model.running_task = ''
             saved = json.loads(path.read_text('utf-8'))
             assert saved['exploration']['scrolls']['scrolls_enable'] is False
         # Moving the raid keeps both its standalone route and collection route.
@@ -95,9 +94,7 @@ with tempfile.TemporaryDirectory(prefix='oas-scrolls-supervisor-') as tmp:
             waits = [event['execution'] for event in events if event['execution']['owner'] == 'MemoryScrolls' and not event['execution']['task']]
             assert waits and all('scrolls_elapsed_seconds' in event for event in waits)
             assert events[-1]['execution'] == {'task': '', 'owner': ''}
-        # The owner must be delayed after a deadline, including the
-        # supervisor's final running_task save, so it cannot restart at once.
-        from datetime import datetime
+        # Deadline completion clears execution state without saving a schedule.
         data['exploration']['scrolls']['scrolls_limit_minutes'] = 1
         path.write_text(json.dumps(data), encoding='utf-8')
         phases.clear()
@@ -110,9 +107,8 @@ with tempfile.TemporaryDirectory(prefix='oas-scrolls-supervisor-') as tmp:
             runner.config_name = 'fixture'
             assert runner.run('MemoryScrolls')
             assert phases == ['Exploration']
-            runner.config.model.running_task = ''
             saved = json.loads(path.read_text('utf-8'))
-            assert datetime.fromisoformat(saved['memory_scrolls']['scheduler']['next_run']) > datetime.now()
+            assert saved['memory_scrolls']['scheduler'] == {'enable': False}
         # Standalone exploration stays standalone even if the collection's
         # saved scroll switch is still on.
         path.write_text(json.dumps(data), encoding='utf-8')

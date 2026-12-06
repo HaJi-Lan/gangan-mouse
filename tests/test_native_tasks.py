@@ -11,7 +11,7 @@ PRIORITY_WORKFLOWS = r'''
 from collections import deque
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import script
 from module.config.config_model import ConfigModel
@@ -83,9 +83,7 @@ try:
         task.run()
     except TaskEnd:
         pass
-    options = task.set_next_run.call_args.kwargs
-    assert not options['success'] and not options['server']
-    assert 290 <= (options['target'] - datetime.now()).total_seconds() <= 300
+    task.set_next_run.assert_not_called()
 
     from tasks.Orochi.config import UserStatus
     model.orochi.orochi_config.user_status = UserStatus.ALONE
@@ -263,6 +261,45 @@ try:
     assert native == cycle_trace(None)
     assert native == (['Exploration', 'RealmRaid', 'RealmRaid', 'RealmRaid', 'Exploration'],
                       [1] * 40, ['memory_scrolls']), native
+
+    def manual_cycle(executable):
+        clock = [100]
+        settings = SimpleNamespace(scrolls_enable=True, scrolls_threshold=25,
+                                   scrolls_limit_minutes=1, scrolls_transition_delay_enable=False)
+        profile = SimpleNamespace(exploration=SimpleNamespace(scrolls=settings),
+                                  memory_scrolls=SimpleNamespace(scheduler=SimpleNamespace(enable=False)))
+        messages, phases = [], []
+        cycle = ScrollsCycle(lambda: profile, messages.append, clock=lambda: clock[0],
+                             native_executable=executable, manual=True)
+
+        def run_leg(phase):
+            phases.append(phase)
+            if phases == ['Exploration']:
+                task = task_for('Exploration')
+                task.appear = lambda rule: rule in (task.I_E_EXPLORATION_CLICK, task.I_EXP_CREATE_TEAM)
+                task.O_REALM_RAID_NUMBER1 = Mock()
+                with (patch('scrolls_cycle.read_exploration_counter', return_value=25),
+                      patch('diagnostics.save_counter_frame')):
+                    try:
+                        con = model.exploration.exploration_config
+                        cycle.exploration_check(task, settings, con)
+                    except TaskEnd:
+                        pass
+            elif phase == 'RealmRaid':
+                assert cycle.raid_check(SimpleNamespace(read_ticket_count=lambda: 0)) is False
+            else:
+                clock[0] += 60
+            return True
+
+        assert cycle.run('memory_scrolls', run_leg)
+        assert phases == ['Exploration', 'RealmRaid', 'Exploration']
+        assert cycle.timed_out and cycle.started_at is None
+        started_at = []
+        assert cycle.run('memory_scrolls', lambda phase: started_at.append((phase, cycle.started_at)) or True)
+        assert started_at == [('Exploration', clock[0])] and not cycle.timed_out
+        return messages
+
+    assert manual_cycle(client.executable) == manual_cycle(None)
 finally:
     client.close()
 '''
@@ -480,7 +517,7 @@ try:
     task.detect.assert_called_once()
     task.record_oas_history_page.assert_called_once()
     task.appear_then_click.assert_called_once_with(task.I_BET_SUCCESS_BOX, interval=1.0)
-    assert task.set_next_run.call_args.kwargs['task'] == 'FrogBoss'
+    task.set_next_run.assert_not_called()
 
     task = task_for('Restart')
     task.device.desktop_window_exists.return_value = True
@@ -489,24 +526,22 @@ try:
     task.device.app_start.side_effect = [GameNotRunningError('first attempt'), None]
     task.app_handle_login = Mock()
     model.script.desktop.restart_when_window_exists = True
-    model.restart.harvest_config.enable_ap = False
-    with patch('native_activities.datetime', wraps=datetime) as clock:
-        clock.now.return_value = datetime(2026, 11, 29, 16)
-        run(task)
+    task.device.desktop_window_target.return_value = ''
+    run(task)
+    task.set_next_run.assert_not_called()
     assert task.device.app_start.call_count == 2
     task.device.desktop_stop_client.assert_called_once()
     task.app_handle_login.assert_called_once()
 
     task = task_for('Restart')
-    config.pending_task = [SimpleNamespace(command='Hunt')]
-    with patch('native_activities.datetime', wraps=datetime) as clock:
-        clock.now.return_value = datetime(2026, 11, 25, 8, 45)
-        run(task)
-    assert task.set_next_run.call_args_list == [
-        call(task='Hunt', target=datetime(2026, 11, 25, 9)),
-        call(task='Restart', success=True, finish=True),
-    ]
-    task.device.app_start.assert_not_called()
+    task.device.desktop_window_target.return_value = 'bound'
+    task.device.app_is_running.return_value = True
+    task.app_handle_login = Mock()
+    run(task)
+    task.app_handle_login.assert_called_once()
+    task.device.app_stop.assert_not_called()
+    task.device.desktop_stop_client.assert_not_called()
+    task.set_next_run.assert_not_called()
 finally:
     client.close()
 '''

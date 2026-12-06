@@ -123,8 +123,6 @@ class NativeTask:
                 self._retry_later(action['reason'])
             except TaskEnd:
                 return None
-        elif op == 'local_hour':
-            return datetime.now().hour
         elif op == 'sleep':
             sleep(action['seconds'])
         elif op == 'set_stuck':
@@ -465,6 +463,8 @@ class ExplorationTask(NativeTask):
             return bool(self.wait_world_stable())
         elif op == 'check_exit':
             return bool(self.check_exit())
+        elif op == 'round_limit':
+            return bool(self.round_limit_reached())
         elif op == 'dismiss_exit_prompt':
             self.wait_until_stable(self.I_UI_CANCEL, timer=Timer(0.6, 2))
             if self.appear(self.I_UI_CANCEL):
@@ -507,7 +507,7 @@ class ExplorationTask(NativeTask):
         elif op == 'collect_reward':
             self.collect_exploration_reward()
         elif op == 'take_over_battle':
-            self.check_take_over_battle(is_screenshot=False, config=self._config.general_battle_config)
+            self.take_over_exploration_battle()
         elif op == 'recover_page':
             self.recover_exploration_page()
         elif op == 'finish':

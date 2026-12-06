@@ -378,22 +378,22 @@ impl Desktop {
     }
     fn action(&mut self, command: &str) {
         self.error = None;
-        self.message = match command { "delete" => "正在删除配置…", "stop" => "正在停止配置…", _ => "正在处理…" }.into();
+        self.message = match command { "delete" => "正在删除配置…", "stop" => "正在停止任务…", _ => "正在处理…" }.into();
         self.pending_action = Some(command.into());
         self.worker.request(json!({"command":command,"config":self.selected}));
     }
     pub(super) fn send_next_save(&mut self) {
         if let Some(request) = self.editor.next_request() { self.worker.request(request); }
-        else if let Some(config) = self.editor.take_start() {
+        else if let Some((config, task)) = self.editor.take_start() {
             self.pending_action = Some("start".into());
-            self.message = "正在启动配置…".into();
-            self.worker.request(json!({"command":"start","config":config}));
+            self.message = format!("正在启动{}…", self.label(&task));
+            self.worker.request(json!({"command":"start","config":config,"task":task}));
         }
     }
     fn save(&mut self, start: bool) {
         if self.mouse_sync_active() { return; }
         self.error = None;
-        match self.editor.begin(&self.selected, start) {
+        match self.editor.begin(&self.selected, start.then_some(self.task.as_str())) {
             Ok(()) => { self.message = "正在保存修改…".into(); self.send_next_save(); }
             Err(error) => { self.error = Some(error); }
         }
@@ -505,14 +505,23 @@ impl Desktop {
     }
     fn run_controls(&mut self, ui: &mut egui::Ui, running: bool) {
         if self.selected.is_empty() { return; }
-        let text = if running { "停止配置" } else if self.editor.count(&self.selected) > 0 { "保存并启动" } else { "启动配置" };
+        let task_selected = !matches!(self.task.as_str(), "" | "Script" | "GlobalGame")
+            && self.menu.as_object().into_iter().flat_map(|menu| menu.values())
+                .flat_map(|tasks| tasks.as_array().into_iter().flatten())
+                .any(|task| task.as_str() == Some(self.task.as_str()));
+        let text = if running { "停止任务".into() } else if task_selected {
+            let action = if self.editor.count(&self.selected) > 0 { "保存并启动" } else { "启动" };
+            format!("{action} · {}", self.label(&self.task))
+        } else { "启动".into() };
         let button = if running {
-            egui::Button::new(RichText::new(text).strong().color(DANGER)).min_size(egui::vec2(76.0, 30.0))
+            egui::Button::new(RichText::new(text.as_str()).strong().color(DANGER)).min_size(egui::vec2(76.0, 30.0))
         } else {
-            primary_button(text)
+            primary_button(&text)
         };
-        if ui.add_enabled(self.task_editable(), button)
-            .on_disabled_hover_text(if self.mouse_sync_active() { "请先关闭鼠标同步" } else { "等待运行环境就绪" })
+        if ui.add_enabled(self.task_editable() && (running || task_selected), button)
+            .on_disabled_hover_text(if self.mouse_sync_active() { "请先关闭鼠标同步" }
+                else if !running && !task_selected { "请在任务分区选择要启动的任务" }
+                else { "等待运行环境就绪" })
             .clicked()
         {
             if running { self.action("stop"); } else { self.save(true); }
@@ -579,7 +588,7 @@ impl Desktop {
                 } else if !execution.task.is_empty() {
                     self.label(&execution.task)
                 } else if execution.owner.is_empty() {
-                    "等待调度".into()
+                    "正在启动任务".into()
                 } else {
                     format!("{} · 阶段间等待", self.label(&execution.owner))
                 };
@@ -595,32 +604,8 @@ impl Desktop {
             }
         });
         ui.add_space(8.0);
-        ui.label(RichText::new("接下来的任务").strong());
         egui::ScrollArea::vertical().id_salt("execution_status")
             .max_height((ui.available_height() * 0.3).clamp(36.0, 144.0)).show(ui, |ui| {
-            let upcoming = self.executions.get(&self.selected).map(|execution| execution.upcoming()).unwrap_or_default();
-            if upcoming.is_empty() { ui.label(RichText::new("等待调度信息").size(13.0).color(MUTED)); }
-            for (index, (task, status)) in upcoming.into_iter().enumerate() {
-                let fill = if index % 2 == 0 { SURFACE } else { Color32::TRANSPARENT };
-                egui::Frame::none().fill(fill).rounding(4.0)
-                    .inner_margin(egui::Margin::symmetric(9.0, 5.0)).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let width = ui.available_width() - ui.spacing().item_spacing.x;
-                            let status_width = (width * 0.52).min(146.0);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(width - status_width, 0.0),
-                                egui::Layout::left_to_right(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(width - status_width);
-                                    ui.add(egui::Label::new(self.label(&task)).wrap());
-                                },
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                ui.add(egui::Label::new(RichText::new(status).small().color(MUTED)).wrap());
-                            });
-                        });
-                    });
-            }
             let mut others: Vec<_> = self.states.iter().filter(|(name, state)| **state != 0 && *name != &self.selected).map(|(name, _)| name.clone()).collect();
             others.sort();
             if !others.is_empty() {
@@ -629,7 +614,7 @@ impl Desktop {
                 ui.horizontal_wrapped(|ui| {
                     for name in others {
                         let task = self.executions.get(&name).map(|e| self.label(&e.task))
-                            .filter(|t| !t.is_empty()).unwrap_or_else(|| "等待调度".into());
+                            .filter(|t| !t.is_empty()).unwrap_or_else(|| "运行中".into());
                         if ui.add_enabled(!self.busy(), egui::Button::new(format!("{name} · {task}")).wrap()).clicked() {
                             self.selected = name;
                             self.groups = Value::Null;
@@ -682,7 +667,7 @@ impl Desktop {
         let (next_target, next_preview) = egui::ScrollArea::vertical()
             .id_salt("desktop_windows_panel").auto_shrink([false, false]).show(ui, |ui| {
             if running {
-                ui.small("切换窗口会中断当前任务，并用所选窗口重新调度。");
+                ui.small("切换窗口会停止当前任务。");
             }
             let (next_target, next_preview) = desktop_window_rows(ui, windows, target, previewed, binding_editable);
             let next_preview = next_preview.map(|preview| (preview != target).then(|| preview.to_owned()));
@@ -722,13 +707,13 @@ impl Desktop {
         let next_task = egui::ScrollArea::vertical().id_salt("task_choices").show(ui, |ui| {
             let mut next_task = None;
             ui.push_id("enabled_tasks", |ui| {
-                ui.label(RichText::new("已启用").size(12.0).color(MUTED));
+                ui.label(RichText::new("启用任务").size(12.0).color(MUTED));
                 let mut enabled = groups.iter().flat_map(|(_, entries)| entries).filter(|entry| entry.enabled).peekable();
                 if enabled.peek().is_none() {
                     ui.small(if !self.selected.is_empty() && saved.is_none() && self.online {
                         "正在读取任务状态…"
                     } else {
-                        "暂无已启用任务"
+                        "暂无启用任务"
                     });
                 }
                 for entry in enabled {
@@ -763,8 +748,8 @@ impl Desktop {
         }
         if self.selected.is_empty() {
             ui.add_space(12.0); ui.heading("从一个配置开始");
-        ui.label("添加配置后即可绑定游戏窗口和启用任务。");
-        ui.add_space(5.0);
+            ui.label("添加配置后即可绑定游戏窗口并启动任务。");
+            ui.add_space(5.0);
             if ui.add_enabled(self.task_editable(), egui::Button::new("创建第一个配置")).clicked() {
                 self.open_config_name_dialog(ConfigNameAction::Create);
             }
@@ -776,8 +761,8 @@ impl Desktop {
             if let Some(field) = self.groups["scheduler"].as_array().and_then(|fields| fields.iter().find(|f| f["name"] == "enable")).cloned() {
                 let key = self.key("scheduler", "enable");
                 let mut checked = self.editor.value(&key).unwrap_or(&field["value"]).as_bool().unwrap_or(false);
-                if ui.add_enabled(self.editable(), egui::Checkbox::new(&mut checked, "启用此任务")).changed() {
-                    self.editor.change(key, Draft { value:json!(checked), kind:"boolean".into(), title:"启用此任务".into() }, &field["value"]);
+                if ui.add_enabled(self.editable(), egui::Checkbox::new(&mut checked, "启用任务")).changed() {
+                    self.editor.change(key, Draft { value:json!(checked), kind:"boolean".into(), title:"启用任务".into() }, &field["value"]);
                     ui.ctx().request_repaint();
                 }
             }
@@ -797,21 +782,19 @@ impl Desktop {
         }
     }
     fn fields(&mut self, ui: &mut egui::Ui) {
-        let mut groups: Vec<_> = self.groups.as_object().cloned().unwrap_or_default().into_iter().collect();
-        groups.sort_by_key(|(name, _)| name == "scheduler");
+        let groups = self.groups.as_object().cloned().unwrap_or_default();
         for (group, fields) in groups {
-            let fields: Vec<_> = fields.as_array().into_iter().flatten().filter(|field| {
-                !(group == "scheduler" && field["name"] == "enable")
-            }).cloned().collect();
+            if group == "scheduler" { continue; }
+            let Some(fields) = fields.as_array() else { continue; };
             if fields.is_empty() { continue; }
             egui::Frame::none().fill(PANEL).rounding(8.0)
                 .stroke(egui::Stroke::new(1.0_f32, BORDER))
                 .inner_margin(12.0).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 egui::CollapsingHeader::new(RichText::new(self.label(&group)).strong().size(16.0))
-                    .id_salt((&self.selected, &self.task, &group)).default_open(group != "scheduler")
+                    .id_salt((&self.selected, &self.task, &group)).default_open(true)
                     .show(ui, |ui| {
-                    for field in &fields {
+                    for field in fields {
                         let key = field["name"].as_str().unwrap_or("");
                         let title = self.label(key);
                         let note = help::description(&self.translations, key, field["description"].as_str());

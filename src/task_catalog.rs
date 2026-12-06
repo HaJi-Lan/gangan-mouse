@@ -30,7 +30,7 @@ impl TaskCatalog {
     /// Reject settings requests before they reach the legacy executor.
     /// Return the normal protocol envelope so the UI can finish its pending action.
     pub fn rejection(&self, request: &Value) -> Option<Value> {
-        if !matches!(request["command"].as_str(), Some("schema" | "set")) {
+        if !matches!(request["command"].as_str(), Some("schema" | "set" | "start")) {
             return None;
         }
         if request["task"].as_str().is_some_and(|task| self.allows(task)) {
@@ -67,7 +67,7 @@ mod tests {
     #[test]
     fn current_scope_includes_restored_and_scroll_tasks_only_once() {
         let catalog = TaskCatalog::bundled();
-        assert_eq!(catalog.keys.len(), 26);
+        assert_eq!(catalog.keys.len(), 27);
         for task in ["Dokan", "RyouToppa", "HeroTest", "MemoryScrolls", "RealmRaid"] {
             assert!(catalog.allows(task));
             assert!(catalog.allows(&config_key(task)));
