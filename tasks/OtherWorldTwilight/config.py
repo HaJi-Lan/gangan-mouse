@@ -20,6 +20,7 @@ class OtherWorldTwilightConfig(ConfigBase):
     # 限制次数
     limit_count_enable: bool = Field(default=True, description='limit_count_enable_help')
     limit_count: int = Field(default=30, description='limit_count_help')
+    exchange_soul: bool = Field(default=False, description='exchange_soul_help')
 
     @property
     def limit_time_v(self) -> timedelta:

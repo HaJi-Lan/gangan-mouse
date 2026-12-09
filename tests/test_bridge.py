@@ -13,7 +13,7 @@ import unittest
 import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM = next(path for path in (ROOT / 'runtime/upstream', ROOT / 'OAS', ROOT)
+UPSTREAM = next(path for path in (ROOT, ROOT / 'runtime/upstream', ROOT / 'OAS')
                 if (path / 'tasks/Exploration').is_dir())
 
 
@@ -322,7 +322,7 @@ class Script:
         saved = json.loads((self.fixture / f'config/{name}.json').read_text('utf-8'))
         self.assertEqual(saved['script']['desktop']['game_path'], 'C:/Games/Onmyoji')
 
-    def test_legacy_configuration_uses_desktop_settings_and_keeps_task_state(self):
+    def test_legacy_configuration_preserves_emulator_settings_and_task_state(self):
         name = 'legacy_desktop_test'
         path = self.fixture / f'config/{name}.json'
         path.write_text(json.dumps({
@@ -353,11 +353,13 @@ class Script:
         self.addCleanup(path.unlink)
 
         schema = self.request('schema', config=name, task='Script')['data']
-        self.assertTrue(schema['desktop_enabled'])
+        self.assertFalse(schema['desktop_enabled'])
         self.assertEqual(schema['window_target'], 'previous target')
         self.assertTrue(schema['task_switches']['Hyakkiyakou'])
         self.assertNotIn('GuildActivityMonitor', schema['task_switches'])
-        self.assertNotIn('device', schema['groups'])
+        device = {field['name']: field['value'] for field in schema['groups']['device']}
+        self.assertEqual(device['screenshot_method'], 'nemu_ipc')
+        self.assertEqual(device['control_method'], 'minitouch')
         error_fields = {field['name'] for field in schema['groups']['error']}
         self.assertIn('screenshot_length', error_fields)
         self.assertTrue(error_fields.isdisjoint({'notify_enable', 'notify_config'}))
@@ -382,7 +384,6 @@ class Script:
                               group='harvest_config', argument='enable_mail', value=True)
         self.assertTrue(result['ok'], result)
         for task, group, field, value in (
-            ('Script', 'desktop', 'enable', False),
             ('Hyakkiyakou', 'debug_config', 'hya_control_method', 'minitouch'),
         ):
             schema = self.request('schema', config=name, task=task)['data']
@@ -394,10 +395,14 @@ class Script:
                               argument='game_path', value='C:/Games/Onmyoji')
         self.assertTrue(result['ok'], result)
         saved = json.loads(path.read_text('utf-8'))
-        self.assertTrue(saved['script']['desktop']['enable'])
+        self.assertFalse(saved['script']['desktop']['enable'])
         self.assertEqual(saved['script']['desktop']['window_target'], 'previous target')
-        self.assertNotIn('screenshot_method', saved['script']['device'])
-        self.assertNotIn('control_method', saved['script']['device'])
+        self.assertEqual(saved['script']['device']['screenshot_method'], 'nemu_ipc')
+        self.assertEqual(saved['script']['device']['control_method'], 'minitouch')
+        switched = self.request('set', config=name, task='Script', group='desktop', argument='enable', value=True)
+        self.assertTrue(switched['ok'], switched)
+        self.assertTrue(switched['data']['desktop_enabled'])
+        self.assertNotIn('device', switched['data']['groups'])
         optimization = saved['script']['optimization']
         self.assertEqual(optimization['close_client_wait_duration'], '00:15:00')
         self.assertEqual(optimization['client_startup_lead_time'], '00:03:00')

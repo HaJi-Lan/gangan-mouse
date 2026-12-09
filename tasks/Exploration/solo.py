@@ -151,7 +151,7 @@ class SoloExploration(BaseExploration):
                 self.device.click_record_remove(self.S_SWIPE_BACKGROUND_RIGHT.name)
                 if self.check_exit():
                     break
-                self.ui_click(self.I_E_EXPLORATION_CLICK, stop=self.I_E_SETTINGS_BUTTON)
+                self.enter_exploration_chapter()
                 continue
             #
             elif scene == Scene.MAIN:

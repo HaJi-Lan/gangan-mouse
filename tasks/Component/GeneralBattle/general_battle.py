@@ -226,7 +226,8 @@ class GeneralBattle(BattleWait, GeneralBuff):
                 if not self.appear(self.I_FALSE, threshold=0.6):
                     return False
         # 最后保证能点击 获得奖励
-        if not self.wait_until_appear(self.I_REWARD, wait_time=10):
+        if not (self.appear(self.I_REWARD_GOLD, threshold=0.8)
+                or self.wait_until_appear(self.I_REWARD, wait_time=10)):
             if not self.appear(self.I_STATISTICS):
                 # 有些的战斗没有下面的奖励，所以直接返回
                 logger.info("There is no reward, Exit battle")

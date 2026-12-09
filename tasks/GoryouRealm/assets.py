@@ -32,6 +32,6 @@ class GoryouRealmAssets:
 
 	# Ocr Rule Assets
 	# 多少张票 
-	O_GR_TICKET = RuleOcr(roi=(938,4,100,41), area=(938,4,100,41), mode="Digit", method="Default", keyword="", name="gr_ticket")
+	O_GR_TICKET = RuleOcr(roi=(938,4,88,41), area=(938,4,88,41), mode="Digit", method="Default", keyword="", name="gr_ticket")
 
 

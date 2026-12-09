@@ -1,8 +1,8 @@
 [
   {
     "itemName": "gr_ticket",
-    "roiFront": "938,4,100,41",
-    "roiBack": "938,4,100,41",
+    "roiFront": "938,4,88,41",
+    "roiBack": "938,4,88,41",
     "mode": "Digit",
     "method": "Default",
     "keyword": "",

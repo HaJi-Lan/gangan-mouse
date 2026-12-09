@@ -95,6 +95,48 @@ try:
     task.click.assert_called_once_with(task.C_GR_C_2, interval=1.0)
     assert read.call_count == 3
 
+    mode = model.goryou_realm.goryou_config
+    mode.limit_count_enable = True
+    mode.limit_count = 3
+    import cv2
+    import numpy as np
+    from native_ocr import NativeTextSystem
+
+    task = task_for('GoryouRealm')
+    task.in_battle = False
+    task.appear = lambda rule, **_: rule is task.I_GR_FIRE and not task.in_battle
+    fixture = Path.cwd().parents[1] / 'tests/fixtures/goryou/ticket-1437.png'
+    ticket = cv2.cvtColor(cv2.imdecode(np.fromfile(fixture, dtype=np.uint8), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+    task.device.image = np.zeros((720, 1280, 3), dtype=np.uint8)
+    task.device.image[4:45, 938:1038] = ticket
+    native_ocr = NativeTextSystem(client)
+
+    def read_goryou(image):
+        if task.current_count == 1:
+            return native_ocr.ocr_single_line(image)
+        return str(1438 - task.current_count), .99
+
+    def start_goryou(*args, **kwargs):
+        task.in_battle = True
+        return True
+
+    def finish_goryou(**kwargs):
+        task.current_count += 1
+        task.in_battle = False
+        return True
+
+    from module.atom.ocr import RuleOcr
+
+    roi = task.O_GR_TICKET.roi
+    task.O_GR_TICKET = RuleOcr(name='GR_TICKET', mode='Digit', method='Default', roi=roi, area=roi, keyword='')
+    read = Mock(side_effect=read_goryou)
+    task.O_GR_TICKET.model = SimpleNamespace(ocr_single_line=read)
+    task.appear_then_click = start_goryou
+    task.run_general_battle = finish_goryou
+    execute(task, success=True, finish=True)
+    assert task.current_count == 3
+    assert read.call_count == 6
+
     task = task_for('GoryouRealm')
     task.goto_page.side_effect = GamePageUnknownError('missing page')
     try:
@@ -223,12 +265,14 @@ try:
 
     from tasks.Exploration.base import Scene
     task = task_for('Exploration')
-    task.get_current_scene = Mock(side_effect=[Scene.MAIN, Scene.MAIN, Scene.REWARD, Scene.WORLD])
+    task.get_current_scene = Mock(side_effect=[Scene.ENTRANCE, Scene.ENTRANCE, Scene.MAIN, Scene.REWARD, Scene.WORLD])
+    task.enter_exploration_chapter = Mock()
     task.collect_exploration_reward = Mock()
     task.wait_world_stable = Mock(return_value=True)
-    task.check_exit = Mock(return_value=True)
+    task.check_exit = Mock(side_effect=[False, True])
     task.post_process = lambda: task.set_next_run(task='Exploration', success=True, finish=False)
     execute(task, success=True, finish=False)
+    task.enter_exploration_chapter.assert_called_once()
     task.collect_exploration_reward.assert_called_once()
 
     task = task_for('RealmRaid')

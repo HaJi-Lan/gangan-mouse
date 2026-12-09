@@ -39,6 +39,7 @@ pub(super) enum Step {
     RoundLimit,
     DismissExitPrompt,
     OpenLevel,
+    EnterChapter,
     InRoom,
     WaitTeam,
     FireReady,
@@ -139,7 +140,7 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
                     if step::<bool, _, _>(io, Step::CheckExit)? {
                         break;
                     }
-                    io.ui_click("I_E_EXPLORATION_CLICK", "I_E_SETTINGS_BUTTON", None)?;
+                    step::<(), _, _>(io, Step::EnterChapter)?;
                 } else {
                     create_team(io)?;
                 }

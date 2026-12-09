@@ -1,6 +1,6 @@
 use super::{Action, BattleProgress, Result, SoulSettings, TaskIo};
 use serde::Deserialize;
-use std::{io::{BufRead, Write}, thread, time::{Duration, Instant}};
+use std::{io::{BufRead, Write}, time::{Duration, Instant}};
 
 #[derive(Deserialize)]
 struct Settings {
@@ -60,7 +60,8 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
             io.log("info", "GoryouRealm time limit out")?;
             break;
         }
-        let Some(ticket) = confirmed_ticket(io, previous)? else {
+        let ticket: Option<u64> = io.call(Action::ConfirmGoryouTickets { previous })?;
+        let Some(ticket) = ticket else {
             return io.call(Action::RetryGoryou { reason: "ticket count could not be confirmed" });
         };
         if ticket == 0 {
@@ -86,45 +87,4 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     }
     io.log("info", "Back to exploration")?;
     io.call(Action::Schedule { finish: true })
-}
-
-fn confirmed_ticket<R: BufRead, W: Write>(io: &mut TaskIo<R, W>, previous: Option<u64>) -> Result<Option<u64>> {
-    let mut last = None;
-    let mut confirmations = 0;
-    for attempt in 0..5 {
-        if attempt > 0 {
-            thread::sleep(Duration::from_millis(300));
-        }
-        io.screenshot()?;
-        let value = if io.appear(FIRE)? {
-            let (text, score, minimum): (String, Option<f64>, f64) =
-                io.call(Action::ReadRawTicket { rule: "O_GR_TICKET" })?;
-            parse_ticket(text.trim(), score, minimum)
-        } else {
-            None
-        };
-        let value = value.filter(|&count| previous.is_none_or(|old| count == old.saturating_sub(1)));
-        let Some(count) = value else {
-            last = None;
-            confirmations = 0;
-            continue;
-        };
-        confirmations = if last == Some(count) { confirmations + 1 } else { 1 };
-        last = Some(count);
-        if confirmations >= if count == 0 { 3 } else { 2 } {
-            io.call::<()>(Action::TicketConfirmed { count })?;
-            return Ok(Some(count));
-        }
-    }
-    Ok(None)
-}
-
-fn parse_ticket(text: &str, score: Option<f64>, minimum: f64) -> Option<u64> {
-    if !score.is_some_and(|score| score >= minimum)
-        || (text.starts_with('0') && text.len() > 1)
-        || !text.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return None;
-    }
-    text.parse().ok()
 }

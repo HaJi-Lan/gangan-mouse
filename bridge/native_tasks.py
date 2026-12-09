@@ -1,6 +1,5 @@
 """Expose existing device and configuration operations to Rust task workflows."""
 import json
-import math
 import subprocess
 from datetime import datetime, timedelta
 from time import sleep
@@ -107,15 +106,8 @@ class NativeTask:
                 logger.info('General battle success')
         elif op == 'read_ticket':
             return int(getattr(self, action['rule']).ocr(self.device.image))
-        elif op == 'read_raw_ticket':
-            rule = getattr(self, action['rule'])
-            image = rule.pre_process(rule.crop(self.device.image, rule.roi))
-            text, score = rule.model.ocr_single_line(image)
-            text, score = text.strip(), float(score)
-            logger.info(f'GoryouRealm ticket sample: text={text!r}, score={score:.2f}')
-            return text, score if math.isfinite(score) else None, rule.score
-        elif op == 'ticket_confirmed':
-            logger.info(f"GoryouRealm confirmed tickets: {action['count']}")
+        elif op == 'confirm_goryou_tickets':
+            return self.read_ticket_count(action['previous'])
         elif op == 'choose_goryou':
             from random import randrange
             return randrange(4)
@@ -196,6 +188,11 @@ class DungeonTask(NativeTask):
                     seconds=enabled_limit_seconds(mode, mode.limit_time))
 
     def _native_action(self, action):
+        if (action['op'] == 'set_schedule' and self.native_command == 'OtherWorldTwilight'
+                and self.current_count > 0 and self._dungeon_mode.exchange_soul):
+            from tasks.OtherWorldTwilight.page import page_owt
+            self.goto_page(page_owt)
+            self.exchange_soul_once()
         if action['op'] != 'dungeon':
             return super()._native_action(action)
         step = action['step']
@@ -480,6 +477,8 @@ class ExplorationTask(NativeTask):
                 self.ui_click_until_disappear(self.I_UI_CANCEL)
         elif op == 'open_level':
             self.open_expect_level()
+        elif op == 'enter_chapter':
+            self.enter_exploration_chapter()
         elif op == 'in_room':
             return bool(self.is_in_room())
         elif op == 'wait_team':

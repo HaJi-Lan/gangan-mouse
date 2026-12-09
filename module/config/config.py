@@ -6,14 +6,13 @@ from threading import Lock
 
 from module.config.config_manual import ConfigManual
 from module.config.config_watcher import ConfigWatcher
-from module.config.config_menu import ConfigMenu
 from module.config.config_model import ConfigModel
 from module.config.config_state import ConfigState
 
 from module.logger import logger
 
 
-class Config(ConfigState, ConfigManual, ConfigWatcher, ConfigMenu):
+class Config(ConfigState, ConfigManual, ConfigWatcher):
 
     def __init__(self, config_name: str, task=None) -> None:
         """
@@ -23,8 +22,6 @@ class Config(ConfigState, ConfigManual, ConfigWatcher, ConfigMenu):
         """
         super().__init__(config_name)  # 调用 ConfigState 的初始化方法
         super(ConfigManual, self).__init__()
-        super(ConfigWatcher, self).__init__()
-        super(ConfigMenu, self).__init__()
         self.model = ConfigModel(config_name=config_name)
 
     def __getattr__(self, name):

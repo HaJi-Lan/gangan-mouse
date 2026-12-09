@@ -2,6 +2,7 @@
 # @author runhey
 # github https://github.com/runhey
 from datetime import datetime, timedelta
+from math import isfinite
 import re
 from time import monotonic, sleep
 from module.exception import TaskEnd, GamePageUnknownError
@@ -27,10 +28,15 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, GoryouRealmAssets):
         logger.warning(f'GoryouRealm ended early: {reason}')
         raise TaskEnd
 
+    def battle_before(self, buff, config, timeout=30):
+        # Fast runs may miss the battle HUD. Keep looking for settlement
+        # before returning control to the challenge-page loop.
+        return super().battle_before(buff, config, timeout=timeout)
+
     def read_ticket_count(self, previous=None):
-        # Use raw text and confidence: generic Digit converts an unreadable ROI
-        # to zero and joins strings such as "89 3" into 893.
+        # The ticket ROI excludes the curved right frame, which OCR can read as 3.
         rule = self.O_GR_TICKET
+        expected = previous - 1 if previous is not None else None
         last, confirmations = None, 0
         for attempt in range(5):
             if attempt:
@@ -41,14 +47,10 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, GoryouRealmAssets):
                 image = rule.pre_process(rule.crop(self.device.image, rule.roi))
                 text, score = rule.model.ocr_single_line(image)
                 text = text.strip()
-                if score >= rule.score and re.fullmatch(r'0|[1-9][0-9]*', text):
+                logger.info(f'GoryouRealm ticket sample: text={text!r}, score={score:.4f}')
+                if isfinite(score) and score >= rule.score and re.fullmatch(r'0|[1-9][0-9]*', text):
                     value = int(text)
-                logger.info(f'GoryouRealm ticket sample: text={text!r}, score={score:.2f}')
-            # Each challenge consumes one ticket. Reject both upward jumps and
-            # dropped digits; never "correct" an uncertain sample to zero.
-            if previous is not None and value != max(previous - 1, 0):
-                value = None
-            if value is None:
+            if value is None or (expected is not None and value != expected):
                 last, confirmations = None, 0
                 continue
             confirmations = confirmations + 1 if value == last else 1
@@ -56,7 +58,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, GoryouRealmAssets):
             if confirmations >= (3 if value == 0 else 2):
                 logger.info(f'GoryouRealm confirmed tickets: {value}')
                 return value
-        self._retry_later('ticket count could not be confirmed')
+        return None
 
     def _run(self):
         con = self.config.goryou_realm
@@ -108,6 +110,8 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, GoryouRealmAssets):
                 logger.info('GoryouRealm time limit out')
                 break
             ticket = self.read_ticket_count(previous_ticket)
+            if ticket is None:
+                self._retry_later('ticket count could not be confirmed')
             if ticket == 0:
                 break
 

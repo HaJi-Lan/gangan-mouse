@@ -18,11 +18,11 @@ COLLECTION_GROUPS = {
 LOGIN_GROUPS = ('harvest_config', 'login_character_config')
 
 
-def desktop_manages_setting(task, group, field):
+def desktop_manages_setting(task, group, field, desktop_enabled=True):
     return (
         group == 'scheduler' and field != 'enable'
-        or task == 'script' and group in ('device', 'anti_ban')
-        or (task, group, field) == ('script', 'desktop', 'enable')
+        or task == 'script' and group == 'anti_ban'
+        or task == 'script' and group == 'device' and desktop_enabled
         or task == 'script' and group == 'optimization' and field not in (
             'screenshot_interval', 'combat_screenshot_interval')
         or (task, group) in (('abyss_shadows', 'abyss_shadows_time'), ('demon_retreat', 'demon_retreat_time'))
@@ -35,15 +35,8 @@ def install_config_models():
     import module.config.config as config_module
     if getattr(config_module.ConfigModel, '_desktop_scrolls_model', False):
         return
-    from pydantic import create_model, Field, model_validator
+    from pydantic import create_model, Field
     from tasks.Exploration.config import Exploration, Scrolls
-
-    class DesktopConfig(config_module.ConfigModel):
-        @model_validator(mode='before')
-        @classmethod
-        def use_desktop_settings(cls, data):
-            data.setdefault('script', {}).setdefault('desktop', {})['enable'] = True
-            return data
 
     scrolls = create_model('DesktopScrolls', __base__=Scrolls,
         scrolls_limit_minutes=(int, Field(default=270, ge=1, le=10080, description='scrolls_limit_minutes_help')),
@@ -51,7 +44,7 @@ def install_config_models():
         scrolls_transition_delay_enable=(bool, Field(default=False, description='scrolls_transition_delay_enable_help')))
     exploration = create_model('DesktopExploration', __base__=Exploration,
         scrolls=(scrolls, Field(default_factory=scrolls)))
-    model = create_model('DesktopConfigModel', __base__=DesktopConfig,
+    model = create_model('DesktopConfigModel', __base__=config_module.ConfigModel,
         exploration=(exploration, Field(default_factory=exploration)))
     model._desktop_scrolls_model = True
     # Keep the original model annotations for compatibility with saved profiles.
@@ -78,11 +71,11 @@ def task_schema(config, task):
                      'buff_exp_50_click', 'buff_exp_100_click', 'window_target'}
     if task_key == 'hero_test':
         hidden_fields.update(('exp_50_buff_enable_help', 'exp_100_buff_enable_help'))
-    # Project only the desktop fields; keep the full runtime model and saved values.
+    desktop_enabled = config.script.desktop.enable
     for name in list(groups):
         groups[name] = [field for field in groups[name]
                         if field['name'] not in hidden_fields
-                        and not desktop_manages_setting(task_key, name, field['name'])]
+                        and not desktop_manages_setting(task_key, name, field['name'], desktop_enabled)]
         source_group = COLLECTION_GROUPS.get(name, (task, name))[1]
         if task_key == 'memory_scrolls' and source_group == 'exploration_config':
             groups[name] = [field for field in groups[name] if field['name'] not in (
@@ -121,14 +114,23 @@ def read_exploration_counter(task, rule, log):
     """Read one expanded chapter-entrance region, once per attempt."""
     import cv2
     x, y, width, height = rule.roi
-    # Keep the icon out of the text line, extend right/bottom so all digits
-    # fit. Original 78x30 becomes 78x34 at the chapter's text baseline.
+    # Keep the icon out of the normal crop. Widen only when OCR drops the
+    # leading digit, since including the icon can look like an extra "1".
     left, top = max(0, x + 6), max(0, y + 2)
+    crop_width = width
     image = rule.pre_process(rule.crop(task.device.image,
-        (left, top, width, height + 4)))
+        (left, top, crop_width, height + 4)))
     image = cv2.cvtColor(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
     text, score = rule.model.ocr_single_line(image)
     match = re.fullmatch(r'\s*(0|[1-9][0-9]?)\s*/\s*30\s*', text)
+    if not match and re.fullmatch(r'\s*/\s*30\s*', text):
+        left = max(0, x + 4)
+        crop_width = width + 2
+        image = rule.pre_process(rule.crop(task.device.image,
+            (left, top, crop_width, height + 4)))
+        image = cv2.cvtColor(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+        text, score = rule.model.ocr_single_line(image)
+        match = re.fullmatch(r'\s*(0|[1-9][0-9]?)\s*/\s*30\s*', text)
     if score >= max(rule.score, 0.8) and match and int(match[1]) <= 30:
         count = int(match[1])
         log(f'章节入口突破券：{count}/30')
@@ -136,7 +138,7 @@ def read_exploration_counter(task, rule, log):
     log(f'章节入口突破券无法识别：原文={text!r}, 置信度={score:.2f}')
     try:
         from diagnostics import save_counter_failure
-        path = save_counter_failure(task, rule, image, text, score, (left, top, width, height + 4))
+        path = save_counter_failure(task, rule, image, text, score, (left, top, crop_width, height + 4))
         log(f'突破券识别失败画面与素材对比已保存：{path}')
     except Exception as error:
         log(f'保存识别失败画面失败：{type(error).__name__}')

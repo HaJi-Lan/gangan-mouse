@@ -126,7 +126,7 @@ class GameUiAssets:
 	# 庭院前往商店 
 	I_MAIN_GOTO_MALL = RuleImage(roi_front=(648,609,65,68), roi_back=(601,606,163,85), threshold=0.7, method="Masked template matching", file="./tasks/GameUi/page/page_main_goto_mall.png")
 	# 庭院前往阴阳寮 
-	I_MAIN_GOTO_GUILD = RuleImage(roi_front=(495,590,50,22), roi_back=(495,590,120,100), threshold=0.7, method="Masked template matching", file="./tasks/GameUi/page/page_main_goto_guild.png")
+	I_MAIN_GOTO_GUILD = RuleImage(roi_front=(494,591,49,32), roi_back=(473,588,196,127), threshold=0.7, method="Masked template matching", file="./tasks/GameUi/page/page_main_goto_guild.png")
 	# 庭院前往组队 
 	I_MAIN_GOTO_TEAM = RuleImage(roi_front=(395,590,38,48), roi_back=(395,590,120,100), threshold=0.7, method="Template matching", file="./tasks/GameUi/page/page_main_goto_team.png")
 	# 庭院前往图鉴 
@@ -224,5 +224,3 @@ class GameUiAssets:
 	# 活动列表页爬塔活动文字 
 	L_ACT_LIST_OCR = RuleList(folder="./tasks/GameUi/page", direction="vertical", mode="ocr", roi_back=(50,123,49,553), size=(45, 69), 
 					 array=["版本"])
-
-

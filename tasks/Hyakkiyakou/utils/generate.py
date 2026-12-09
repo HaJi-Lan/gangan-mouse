@@ -5,7 +5,6 @@ import cv2
 from time import time, sleep
 from random import randint
 from pathlib import Path
-from cached_property import cached_property
 
 from module.atom.swipe import RuleSwipe
 from module.atom.image import RuleImage

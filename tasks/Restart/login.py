@@ -34,7 +34,8 @@ class LoginHandler(BaseTask, RestartAssets, GameUiAssets, GeneralBuffAssets):
 
         confirm_timer = Timer(1.5, count=2).start()
         login_success = False
-        selected_desktop = self.device.desktop_window_target()
+        is_desktop = self.config.script.desktop.enable
+        selected_desktop = self.device.desktop_window_target() if is_desktop else ''
         # 本次登录已处理过的 MPay 弹窗次数，用于给「关掉又重弹」封顶
         popup_handled = 0
 
@@ -44,7 +45,7 @@ class LoginHandler(BaseTask, RestartAssets, GameUiAssets, GeneralBuffAssets):
             MPay 是独立顶层窗口，主窗口截图识别不到，只能按 HWND 枚举检查。
             """
             nonlocal popup_handled
-            if not self.device.find_desktop_login_popup():
+            if not is_desktop or not self.device.find_desktop_login_popup():
                 return False
             if selected_desktop:
                 raise RequestHumanTakeover('请在所选桌面窗口手动登录并进入庭院')
@@ -135,6 +136,8 @@ class LoginHandler(BaseTask, RestartAssets, GameUiAssets, GeneralBuffAssets):
             if self.appear_then_click(self.I_LOGIN_LOGIN_ONMYOJI_GENIE):
                 logger.info("click onmyoji genie")
                 continue
+            if not is_desktop and self.appear_then_click(self.I_UPDATE_BACKGROUND, interval=2):
+                continue
             if selected_desktop:
                 if (self.appear(self.I_LOGIN_SPECIFIC_SERVE) or self.appear(self.I_CHARACTARS)
                         or self.appear(self.I_LOGIN_8) or self.appear(self.I_LOGIN_16)):
@@ -185,7 +188,8 @@ class LoginHandler(BaseTask, RestartAssets, GameUiAssets, GeneralBuffAssets):
             try:
                 self._app_handle_login()
                 # 桌面：登录成功后标记登录态，app_is_running 才会判定为已在游戏中
-                self.device.desktop_mark_logged_in()
+                if self.config.script.desktop.enable:
+                    self.device.desktop_mark_logged_in()
                 if self.config.restart.harvest_config.enable:
                     self.harvest()
                 return True

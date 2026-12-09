@@ -220,6 +220,31 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
 
         return True
 
+    def enter_exploration_chapter(self):
+        timer = Timer(12).start()
+        world_frames = 0
+        attempts = 0
+        while True:
+            self.screenshot()
+            scene = self.get_current_scene()
+            if scene not in (Scene.ENTRANCE, Scene.WORLD, Scene.UNKNOWN):
+                return
+            if scene == Scene.WORLD and self.appear(self.I_EXP_ARROW_RIGHT):
+                world_frames += 1
+                if world_frames >= 2:
+                    logger.warning('Chapter entry returned to the world map')
+                    return
+            else:
+                world_frames = 0
+            if timer.reached():
+                if scene == Scene.ENTRANCE:
+                    raise GameStuckError('Exploration chapter did not open within 12 seconds')
+                logger.warning('Chapter entry timed out; resuming exploration detection')
+                return
+            if scene == Scene.ENTRANCE and attempts < 2:
+                if self.appear_then_click(self.I_E_EXPLORATION_CLICK, interval=3):
+                    attempts += 1
+
     # 候补：
     def enter_settings_and_do_operations(self):
         # 打开设置
@@ -426,7 +451,7 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
         if self.check_take_over_battle(is_screenshot=False, config=self._config.general_battle_config):
             self.minions_cnt += 1
 
-    def quit_explore(self):
+    def quit_explore(self, *, allow_force=True):
         logger.info('Quit explore')
         self.device.click_record_remove(self.S_SWIPE_BACKGROUND_RIGHT.name)
         boss_timer = Timer(15)
@@ -438,10 +463,13 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
             
             # 探索章节标题界面
             if self.appear(self.I_UI_BACK_YELLOW) and self.appear(self.I_E_EXPLORATION_CLICK):
-                break
+                return True
             # 探索大世界界面
             if self.appear(self.I_CHECK_EXPLORATION) and not self.appear(self.I_E_SETTINGS_BUTTON):
-                break
+                return True
+
+            if not allow_force and self.get_current_scene() in (Scene.BATTLE_PREPARE, Scene.BATTLE_FIGHTING, Scene.REWARD):
+                return False
   
             # 防止BOSS打完箱子刚落地，脚本就手快点退出了
             if self.appear_then_click(self.I_BATTLE_REWARD, interval=1.5):
@@ -450,6 +478,9 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
                 continue
 
             if boss_timer.reached():
+                if not allow_force:
+                    logger.warning('Could not confirm chapter exit; resuming exploration detection')
+                    return False
                 logger.warning('Exit timeout, force clicking back button')
                 boss_timer.reset()
                 self.click(self.I_UI_BACK_BLUE)
@@ -490,21 +521,31 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
         target.roi_back = (left, top, min(1280, x + width + 35) - left,
                            min(720, y + height + 35) - top)
         timer = Timer(12).start()
-        clicked = False
+        attempts = 0
         departure_frames = 0
-        while not timer.reached():
+        while True:
             self.screenshot()
             scene = self.get_current_scene()
             if scene == Scene.REWARD:
                 self.collect_exploration_reward()
                 return False
             if scene in (Scene.BATTLE_PREPARE, Scene.BATTLE_FIGHTING):
+                if attempts:
+                    self.device.click_record_remove(button.name)
                 if self.run_general_battle(self._config.general_battle_config):
                     self.minions_cnt += 1
                     return True
                 return False
+            if timer.reached():
+                if attempts and scene == Scene.MAIN and self.appear(target, threshold=button.threshold):
+                    logger.warning('Battle icon still present after entry timeout; leaving the chapter')
+                    if self.quit_explore(allow_force=False):
+                        self.device.click_record_remove(button.name)
+                else:
+                    logger.warning('Battle entry timed out; resuming exploration detection')
+                return False
             if scene in (Scene.ENTRANCE, Scene.WORLD, Scene.TEAM):
-                if not clicked:
+                if not attempts:
                     return False
                 anchor = ((scene == Scene.WORLD and self.appear(self.I_EXP_ARROW_RIGHT))
                           or (scene == Scene.ENTRANCE and self.appear(self.I_EXP_CREATE_TEAM)))
@@ -521,9 +562,8 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
             if not self.appear(target, threshold=button.threshold):
                 logger.info('Selected battle icon moved or disappeared; search again')
                 return False
-            clicked = self.appear_then_click(target, interval=3, threshold=button.threshold) or clicked
-        logger.warning('Battle entry timed out; resuming exploration detection')
-        return False
+            if attempts < 2 and self.appear_then_click(target, interval=3, threshold=button.threshold):
+                attempts += 1
 
     def recover_exploration_page(self):
         if self.is_in_prepare(False) or self.is_in_battle(False):

@@ -11,28 +11,12 @@ from module.exception import (DesktopWindowNotFound, GameNotRunningError, GameSt
 from module.logger import logger
 
 
-class Device(DesktopDevice, Screenshot, Control):
+class DeviceChecks:
     detect_record = set()
     click_record = deque(maxlen=15)
     stuck_timer = Timer(60, count=60).start()
     stuck_timer_long = Timer(300, count=300).start()
     stuck_long_wait_list = ['BATTLE_STATUS_S', 'PAUSE', 'LOGIN_CHECK', 'PREPARE_BEFORE_BATTLE']
-
-    def __init__(self, config):
-        try:
-            super().__init__(config)
-        except DesktopWindowNotFound:
-            if not self._desktop_ensure_launched():
-                raise RequestHumanTakeover('Desktop client window not found and auto-launch failed') from None
-            super().__init__(config)
-        self.screenshot_interval_set()
-        self.desktop_window_set_size()
-
-    def screenshot(self):
-        self.stuck_record_check()
-        if not self.desktop_window_exists():
-            raise GameNotRunningError('Desktop client window not found')
-        return super().screenshot()
 
     @staticmethod
     def sleep(seconds):
@@ -140,6 +124,38 @@ class Device(DesktopDevice, Screenshot, Control):
 
         self.click_record_check = empty_function
         self.stuck_record_check = empty_function
+
+
+class Device(DeviceChecks, DesktopDevice, Screenshot, Control):
+    is_desktop = True
+
+    def __new__(cls, config=None):
+        if cls is Device and isinstance(config, str):
+            from module.config.config import Config
+            config = Config(config)
+        if cls is Device and config is not None and not config.script.desktop.enable:
+            from module.device.emulator_device import EmulatorDevice
+            return EmulatorDevice(config)
+        return super().__new__(cls)
+
+    def __init__(self, config):
+        if isinstance(config, str):
+            from module.config.config import Config
+            config = Config(config)
+        try:
+            super().__init__(config)
+        except DesktopWindowNotFound:
+            if not self._desktop_ensure_launched():
+                raise RequestHumanTakeover('Desktop client window not found and auto-launch failed') from None
+            super().__init__(config)
+        self.screenshot_interval_set()
+        self.desktop_window_set_size()
+
+    def screenshot(self):
+        self.stuck_record_check()
+        if not self.desktop_window_exists():
+            raise GameNotRunningError('Desktop client window not found')
+        return super().screenshot()
 
     def app_is_running(self):
         return self.desktop_window_exists() and self._desktop_login_done

@@ -1,6 +1,8 @@
 # copy from alas https://github.com/LmeSzinc/AzurLaneAutoScript
 import os
 import re
+from dataclasses import dataclass
+from functools import cached_property
 
 DEPLOY_CONFIG = './config/deploy.yaml'
 DEPLOY_TEMPLATE = './deploy/template'
@@ -64,3 +66,34 @@ def poor_yaml_write(data, file, template_file=DEPLOY_TEMPLATE):
 
     with open(file, 'w', encoding='utf-8', newline='') as f:
         f.write(text)
+
+
+@dataclass
+class DataProcessInfo:
+    proc: object  # psutil.Process or psutil._pswindows.Process
+    pid: int
+
+    @cached_property
+    def name(self):
+        try:
+            name = self.proc.name()
+        except:
+            name = ''
+        return name
+
+    @cached_property
+    def cmdline(self):
+        try:
+            cmdline = self.proc.cmdline()
+        except:
+            # psutil.AccessDenied
+            # # NoSuchProcess: process no longer exists (pid=xxx)
+            cmdline = []
+        cmdline = ' '.join(cmdline).replace(r'\\', '/').replace('\\', '/')
+        return cmdline
+
+    def __str__(self):
+        # Don't print `proc`, it will take some time to get process properties
+        return f'DataProcessInfo(name="{self.name}", pid={self.pid}, cmdline="{self.cmdline}")'
+
+    __repr__ = __str__

@@ -31,6 +31,7 @@ class ExplorationBattleTests(unittest.TestCase):
         task.activate_realm_raid.assert_called_once()
     def task(self, scenes):
         task = object.__new__(BaseExploration)
+        task.device = NS(click_record_remove=Mock())
         task.screenshot = Mock()
         task.get_current_scene = Mock(side_effect=scenes)
         task.appear = Mock(return_value=True)
@@ -64,6 +65,21 @@ class ExplorationBattleTests(unittest.TestCase):
         task.recover_exploration_page.assert_not_called()
         task.appear_then_click.assert_called_once()
         task.run_general_battle.assert_called_once()
+
+    def test_unresponsive_battle_icon_triggers_chapter_exit_after_two_clicks(self):
+        task = self.task([Scene.MAIN] * 4)
+        task.quit_explore = Mock(return_value=True)
+        with patch('tasks.Exploration.base.Timer') as timer:
+            timer.return_value.start.return_value.reached.side_effect = [False, False, False, True]
+            self.assertFalse(task.fire(task.I_NORMAL_BATTLE_BUTTON))
+        self.assertEqual(task.appear_then_click.call_count, 2)
+        task.quit_explore.assert_called_once_with(allow_force=False)
+        task.run_general_battle.assert_not_called()
+
+    def test_chapter_entry_returns_when_the_world_map_reappears(self):
+        task = self.task([Scene.ENTRANCE, Scene.UNKNOWN, Scene.WORLD, Scene.WORLD])
+        task.enter_exploration_chapter()
+        task.appear_then_click.assert_called_once_with(task.I_E_EXPLORATION_CLICK, interval=3)
 
     def test_world_wait_yields_to_chapter_battle_or_reward(self):
         for scene in (Scene.MAIN, Scene.ENTRANCE, Scene.BATTLE_PREPARE, Scene.BATTLE_FIGHTING, Scene.REWARD):

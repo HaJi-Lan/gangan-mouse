@@ -12,10 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = 'https://github.com/HaJi-Lan/gangan-mouse.git'
 LEGACY_TOOLKIT_EXCLUDES = (
     'fluentui.dll', 'FramelessHelperCore.dll', 'FramelessHelperQuick.dll',
-    'Lib/site-packages/adbutils', 'Lib/site-packages/adbutils-*.dist-info',
-    'Lib/site-packages/uiautomator2', 'Lib/site-packages/uiautomator2-*.dist-info',
-    'Lib/site-packages/uiautomator2cache', 'Lib/site-packages/uiautomator2cache-*.dist-info',
-    'Scripts/adb.exe', 'Scripts/uiautomator2.exe',
     # Only the removed AutoCheckinBigGod task needs these packages.
     'Lib/site-packages/frida', 'Lib/site-packages/frida-*.dist-info',
     'Lib/site-packages/frida_tools', 'Lib/site-packages/frida_tools-*.dist-info',

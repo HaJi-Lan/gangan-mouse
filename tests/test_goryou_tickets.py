@@ -25,8 +25,9 @@ class GoryouTicketsTests(unittest.TestCase):
         task.start_time = datetime.now()
         task.current_count = 0
         task.device = NS(image=np.zeros((720, 1280, 3), dtype=np.uint8))
+        roi = task.O_GR_TICKET.roi
         task.O_GR_TICKET = RuleOcr(name='GR_TICKET', mode='Digit', method='Default',
-                                   roi=(938, 4, 100, 41), area=(938, 4, 100, 41), keyword='')
+                                   roi=roi, area=roi, keyword='')
         task.O_GR_TICKET.model = Mock()
         task.O_GR_TICKET.model.ocr_single_line.side_effect = samples
         task.goto_page = Mock(return_value=True)
@@ -72,7 +73,7 @@ class GoryouTicketsTests(unittest.TestCase):
         self.assertEqual(task.O_GR_TICKET.model.ocr_single_line.call_count, 3)
         self.assertTrue(task.set_next_run.call_args.kwargs['finish'])
 
-    def test_low_confidence_and_spaced_digits_are_rejected(self):
+    def test_low_confidence_and_one_off_spaced_digits_are_rejected(self):
         task = self.task([('0', .5), ('89 3', .99), ('00', .99), ('93', .99), ('93', .99)])
         self.run_task(task)
         task.run_general_battle.assert_called_once()
@@ -82,6 +83,18 @@ class GoryouTicketsTests(unittest.TestCase):
                           ('91', .99), ('91', .99)], limit=2)
         self.run_task(task)
         self.assertEqual(task.run_general_battle.call_count, 2)
+
+    def test_trailing_artifacts_never_override_the_ticket_count(self):
+        for previous, sample in (
+            (1440, ('14393', .99)),
+            (1438, ('1437 3', .99)),
+            (None, ('1437 3', .99)),
+            (1, ('0 3', .99)),
+            (14973, ('1496', .99)),
+        ):
+            with self.subTest(previous=previous, sample=sample):
+                task = self.task([sample] * 5)
+                self.assertIsNone(task.read_ticket_count(previous))
 
     def test_unreadable_after_battle_does_not_claim_no_tickets(self):
         task = self.task([('2', .99)] * 2 + [('0', .99)] * 5, limit=3)
@@ -94,6 +107,49 @@ class GoryouTicketsTests(unittest.TestCase):
         self.run_task(task)
         self.assertEqual(task.current_count, 1)
         self.assertTrue(task.set_next_run.call_args.kwargs['finish'])
+
+    def test_delayed_gold_reward_returns_to_challenge_for_next_battle(self):
+        task = self.task([('1662', .91)] * 2 + [('1661', .91)] * 2, limit=2)
+        task.config.goryou_realm.general_battle_config.random_click_swipt_enable = False
+        del task.run_general_battle
+        task.device.stuck_record_add = Mock()
+        task.device.click_record_clear = Mock()
+        task.wait_until_appear = Mock(return_value=False)
+        clock = 1
+        reward_at = 0
+        settled = []
+
+        def screenshot():
+            nonlocal clock
+            clock += 1
+
+        def appear(rule, **kwargs):
+            if rule is task.I_GR_FIRE:
+                return not task.in_battle
+            return rule is task.I_REWARD_GOLD and task.in_battle and clock >= reward_at
+
+        def appear_then_click(rule, **kwargs):
+            nonlocal reward_at
+            if not appear(rule):
+                return False
+            if rule is task.I_GR_FIRE:
+                reward_at = clock + 8
+                task.in_battle = True
+            elif rule is task.I_REWARD_GOLD:
+                settled.append(task.current_count)
+                task.in_battle = False
+            return True
+
+        task.screenshot.side_effect = screenshot
+        task.appear.side_effect = appear
+        task.appear_then_click.side_effect = appear_then_click
+        with (patch('module.base.timer.time', NS(time=lambda: clock)),
+              patch('tasks.Component.GeneralBattle.general_battle.sleep')):
+            self.run_task(task)
+
+        self.assertEqual(settled, [1, 2])
+        task.wait_until_appear.assert_not_called()
+        task.set_next_run.assert_called_once_with(task='GoryouRealm', success=True, finish=True)
 
     def test_navigation_failure_ends_without_scheduling(self):
         task = self.task([])

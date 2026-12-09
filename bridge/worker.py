@@ -220,7 +220,7 @@ class Runtime:
                 key = tuple(map(convert_to_underscore, (task, request['group'], request['argument'])))
                 if key == ('script', 'desktop', 'window_target'):
                     raise ValueError('请在窗口绑定页选择桌面窗口')
-                if desktop_manages_setting(*key):
+                if desktop_manages_setting(*key, config.script.desktop.enable):
                     raise ValueError('桌面版自动管理此设置')
                 if not set_task_arg(config, task, request['group'], request['argument'], request['value']):
                     raise ValueError('上游配置模型拒绝了此修改')
@@ -284,10 +284,6 @@ class Runtime:
             if template.is_file():
                 data = json.loads(template.read_text('utf-8'))
                 data = {key: value for key, value in data.items() if key in defaults}
-                script = data.setdefault('script', {})
-                script.setdefault('desktop', {})['enable'] = True
-                if 'device' in script:
-                    script['device'] = {'handle': script['device'].get('handle', '')}
                 debug = data.get('hyakkiyakou', {}).get('debug_config', {})
                 debug.pop('hya_screenshot_method', None)
                 debug.pop('hya_control_method', None)

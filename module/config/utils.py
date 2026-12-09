@@ -183,3 +183,8 @@ def convert_to_underscore(text: str) -> str:
             result += char
 
     return result
+
+
+def desktop_mode_enabled(config) -> bool:
+    """是否启用桌面客户端模式（script.desktop.enable）。"""
+    return bool(config.script.desktop.enable)

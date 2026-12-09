@@ -5,9 +5,11 @@ def task_selection():
     import json
     import os
     from pathlib import Path
-    from module.config.config_menu import ConfigMenu
-    menu = ConfigMenu().gui_menu_list
-    available = {task for tasks in menu.values() for task in tasks}
+    from module.config.config_model import ConfigModel
+
+    available = {field.default_factory.__name__
+                 for name, field in ConfigModel.model_fields.items()
+                 if name != 'restart' and field.default_factory is not None}
     # The Rust host supplies its compiled catalog to the executor and child tasks.
     # Direct Python/source use reads the same data, without a second policy table.
     source = os.environ.get('GANGAN_TASK_CATALOG')

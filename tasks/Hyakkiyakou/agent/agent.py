@@ -6,7 +6,6 @@ import numpy as np
 from datetime import datetime
 from pathlib import Path
 from numpy import uint8, fromfile
-from cached_property import cached_property
 
 from oashya.tracker import Tracker
 from oashya.labels import CLASSINDEX as CI

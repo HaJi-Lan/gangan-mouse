@@ -30,7 +30,10 @@ class HyaDevice(BaseTask):
     def fast_screenshot(self):
         self.hya_screenshot_interval.wait()
         self.hya_screenshot_interval.reset()
-        self.device.image = self.device.screenshot_window_background()
+        if self.config.script.desktop.enable:
+            self.device.image = self.device.screenshot_window_background()
+        else:
+            self.device.image = self.device.capture_emulator_frame()
         if image_black(self.device.image):
             logger.error('Screenshot image is black, try again')
             raise RequestHumanTakeover('Screenshot image is black, try again')
@@ -43,6 +46,9 @@ class HyaDevice(BaseTask):
         return self.device.image
 
     def fast_click(self, x: int, y: int) -> None:
+        if not self.config.script.desktop.enable:
+            self.device.click(x, y, control_check=False)
+            return
         logger.info(
             'Click %s @ %s' % (point2str(x, y), 'Click')
         )
@@ -74,4 +80,3 @@ if __name__ == '__main__':
     # print(f"执行总的时间: {execution_time * 1000} ms")
 
     hd.fast_screenshot()
-

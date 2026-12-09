@@ -3,7 +3,17 @@
   "running_task": "",
   "script": {
     "device": {
-      "handle": ""
+      "serial": "auto",
+      "handle": "",
+      "package_name": "auto",
+      "screenshot_method": "auto",
+      "control_method": "minitouch",
+      "adb_restart": false,
+      "emulatorinfo_type": "auto",
+      "emulatorinfo_name": "",
+      "emulatorinfo_path": "",
+      "emulator_window_minimize": false,
+      "run_background_only": false
     },
     "desktop": {
       "enable": true,

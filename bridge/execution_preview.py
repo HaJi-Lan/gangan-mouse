@@ -16,6 +16,8 @@ def window_target(device):
 
 
 def configured_window_target(config):
+    if not config.script.desktop.enable:
+        raise RuntimeError('模拟器请使用自身窗口查看游戏画面')
     from module.device.method.desktop_impl import DesktopWindow
 
     # Resolve the same window as the task without initializing a capture device.
@@ -50,7 +52,7 @@ def install_task_preview(script, emit):
             # Reading the cached device lets the task own initialization and rebinding.
             device = vars(script).get('device')
             target = None
-            if device is not None:
+            if device is not None and getattr(device, 'is_desktop', True):
                 try:
                     target = window_target(device)
                 except Exception:

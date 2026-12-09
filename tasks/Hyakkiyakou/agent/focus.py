@@ -2,7 +2,6 @@ import numpy as np
 
 from rich.table import Table
 from rich.text import Text
-from cached_property import cached_property
 
 from module.logger import logger
 
