@@ -4,6 +4,7 @@
 from typing import Dict, Any
 
 import re
+import os
 import inflection
 
 from pathlib import Path
@@ -119,7 +120,7 @@ class ConfigModel(ConfigBase):
         :param config_name:  不带后缀
         :return:
         """
-        filepath = Path.cwd() / "config" / f"{config_name}.json"
+        filepath = ConfigModel.config_directory() / f"{config_name}.json"
         return read_file(filepath)
 
     @staticmethod
@@ -130,8 +131,13 @@ class ConfigModel(ConfigBase):
         :param data:  字典而不是字符串
         :return:
         """
-        filepath = Path.cwd() / "config" / f"{config_name}.json"
+        filepath = ConfigModel.config_directory() / f"{config_name}.json"
         write_file(filepath, data)
+
+    @staticmethod
+    def config_directory() -> Path:
+        configured = os.environ.get('GANGAN_CONFIG_DIR')
+        return Path(configured) if configured else Path.cwd() / 'config'
 
     def gui_args(self, task: str) -> str:
         """
