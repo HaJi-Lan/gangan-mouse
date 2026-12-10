@@ -650,3 +650,18 @@ class RuleImage(RuleImageMallResourceMixin):
             logger.attr(self.name, f'saturation similarity {score:.5f}')
             logger.info(f'Template value: {template_value}, Source value: {source_value}')
         return score >= threshold
+
+if __name__ == "__main__":
+    from dev_tools.assets_test import detect_image
+
+    IMAGE_FILE = './log/test/QQ截图20240223151924.png'
+    from tasks.Restart.assets import RestartAssets
+    jade = RestartAssets.I_HARVEST_JADE
+    jade.method = 'Sift Flann'
+    sign = RestartAssets.I_HARVEST_SIGN
+    sign.method = 'Sift Flann'
+    print(jade.roi_front)
+
+    detect_image(IMAGE_FILE, jade)
+    detect_image(IMAGE_FILE, sign)
+    print(jade.roi_front)
