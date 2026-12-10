@@ -25,7 +25,13 @@ from tasks.Utils.config_enum import ShikigamiClass
 
 from module.logger import logger
 from module.base.timer import Timer
-from module.exception import RequestHumanTakeover, TaskEnd, GameStuckError
+from module.exception import (
+    RequestHumanTakeover,
+    TaskEnd,
+    GameStuckError,
+    GameTooManyClickError,
+    GamePageUnknownError,
+)
 from module.atom.image_grid import ImageGrid
 from module.atom.animate import RuleAnimate
 from module.base.utils import load_image
@@ -39,6 +45,7 @@ class Scene(Enum):
     BATTLE_FIGHTING = 5  # 战斗中
     TEAM = 6  # 组队
     REWARD = 7  # 战斗奖励结算
+    EXIT_CONFIRM = 8  # 探索战斗中的退出确认弹窗
 
 
 
@@ -78,6 +85,8 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
         # the chapter and battle anchors before accepting that marker.
         if self.appear(self.I_E_EXPLORATION_CLICK) and self.appear(self.I_EXP_CREATE_TEAM):
             return Scene.ENTRANCE
+        elif self.appear(self.I_E_EXIT_CONFIRM):
+            return Scene.EXIT_CONFIRM
         elif self.appear(self.I_E_SETTINGS_BUTTON) or self.appear(self.I_E_AUTO_ROTATE_ON) or self.appear(self.I_E_AUTO_ROTATE_OFF):
             return Scene.MAIN
         elif self.is_in_prepare(False):
@@ -86,7 +95,12 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
             return Scene.REWARD
         elif self.is_in_battle(False):
             return Scene.BATTLE_FIGHTING
-        elif self.appear(self.I_CHECK_EXPLORATION):
+        elif self.appear(self.I_EXIT):
+            # Exploration battles can use a lighter HUD that misses the shared
+            # battle markers. Its fixed battle exit control is a reliable anchor.
+            return Scene.BATTLE_FIGHTING
+        elif (self.appear(self.I_CHECK_EXPLORATION)
+              and (self.appear(self.I_EXP_ARROW_RIGHT) or self.appear(self.I_EXP_ARROW_LEFT))):
             return Scene.WORLD
         elif self.is_in_room() or self.appear(self.I_CREATE_ENSURE):
             return Scene.TEAM
@@ -169,7 +183,28 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
         # 选关依赖主线 tab 右侧的章节列表（I_E_EXPLORATION_CLICK + 章节名 OCR）。
         # 探索大地图常驻「主线/玩法」之一，若停在玩法 tab 不选回主线，右边会是御魂/今日掉落等模块名，
         # I_E_EXPLORATION_CLICK 不出现、OCR 交集为空 → 一直滑屏卡死。故进选关前无条件确保主线 tab。
-        self.goto_page(pages.page_mainline)
+        # This routine is only safe on the exploration world map. The generic
+        # exploration marker can also appear on overlays and loading frames, so
+        # verify the scene from a fresh screenshot before navigating between tabs.
+        self.screenshot()
+        scene = self.get_current_scene()
+        if scene != Scene.WORLD:
+            logger.warning(f'Skip chapter selection outside world map: {scene.name}')
+            return False
+
+        try:
+            self.goto_page(pages.page_mainline, skip_first_screenshot=False, timeout=15)
+        except (GameTooManyClickError, GamePageUnknownError) as error:
+            logger.warning(f'Could not confirm exploration mainline tab; resume scene detection: {error}')
+            return False
+
+        # Navigation may have been interrupted by a chapter entry or overlay.
+        # Do not keep swiping chapter coordinates after the screen has changed.
+        self.screenshot()
+        scene = self.get_current_scene()
+        if scene != Scene.WORLD:
+            logger.warning(f'Chapter selection interrupted by scene: {scene.name}')
+            return False
 
         swipeCount = 0
         while 1:
@@ -178,6 +213,10 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
 
             # 判断有无目标章节
             self.screenshot()
+            scene = self.get_current_scene()
+            if scene != Scene.WORLD:
+                logger.warning(f'Chapter selection left world map: {scene.name}')
+                return False
             # 获取当前章节名
             results = self.O_E_EXPLORATION_LEVEL_NUMBER.detect_and_ocr(self.device.image)
             text1 = [result.ocr_text for result in results]
@@ -206,6 +245,10 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
         # 选中对应章节
         while 1:
             self.screenshot()
+            scene = self.get_current_scene()
+            if scene not in (Scene.WORLD, Scene.ENTRANCE):
+                logger.warning(f'Chapter selection changed to scene: {scene.name}')
+                return False
             if self.appear_then_click(self.I_UI_CONFIRM, interval=1):
                 continue
             if self.appear_then_click(self.I_UI_CONFIRM_SAMLL, interval=1):
@@ -528,6 +571,9 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
             scene = self.get_current_scene()
             if scene == Scene.REWARD:
                 self.collect_exploration_reward()
+                return False
+            if scene == Scene.EXIT_CONFIRM:
+                self.appear_then_click(self.I_UI_CANCEL, interval=0.5)
                 return False
             if scene in (Scene.BATTLE_PREPARE, Scene.BATTLE_FIGHTING):
                 if attempts:

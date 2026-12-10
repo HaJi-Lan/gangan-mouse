@@ -195,6 +195,8 @@ class SoloExploration(BaseExploration):
             #
             elif scene == Scene.REWARD:
                 self.collect_exploration_reward()
+            elif scene == Scene.EXIT_CONFIRM:
+                self.appear_then_click(self.I_UI_CANCEL, interval=0.5)
             elif scene == Scene.BATTLE_PREPARE or scene == Scene.BATTLE_FIGHTING:
                 self.take_over_exploration_battle()
             elif scene == Scene.UNKNOWN:
@@ -322,6 +324,8 @@ class SoloExploration(BaseExploration):
             #
             elif scene == Scene.REWARD:
                 self.collect_exploration_reward()
+            elif scene == Scene.EXIT_CONFIRM:
+                self.appear_then_click(self.I_UI_CANCEL, interval=0.5)
             elif scene == Scene.BATTLE_PREPARE or scene == Scene.BATTLE_FIGHTING:
                 self.take_over_exploration_battle()
             elif scene == Scene.UNKNOWN:
@@ -381,6 +385,8 @@ class SoloExploration(BaseExploration):
             #
             elif scene == Scene.REWARD:
                 self.collect_exploration_reward()
+            elif scene == Scene.EXIT_CONFIRM:
+                self.appear_then_click(self.I_UI_CANCEL, interval=0.5)
             elif scene == Scene.BATTLE_PREPARE or scene == Scene.BATTLE_FIGHTING:
                 logger.info('[run_member] Handling scene: BATTLE')
                 self.take_over_exploration_battle()

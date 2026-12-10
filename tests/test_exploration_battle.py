@@ -14,6 +14,72 @@ from tasks.Component.GeneralBattle.general_battle import GeneralBattle
 
 
 class ExplorationBattleTests(unittest.TestCase):
+    def test_world_scene_requires_a_world_map_arrow(self):
+        for arrow in ('I_EXP_ARROW_RIGHT', 'I_EXP_ARROW_LEFT'):
+            with self.subTest(arrow=arrow):
+                task = object.__new__(BaseExploration)
+                arrow_rule = getattr(task, arrow)
+                task.appear = Mock(
+                    side_effect=lambda rule: rule is task.I_CHECK_EXPLORATION or rule is arrow_rule
+                )
+                task.is_in_prepare = Mock(return_value=False)
+                task.is_in_battle = Mock(return_value=False)
+                task.find_exploration_reward = Mock(return_value=None)
+                task.is_in_room = Mock(return_value=False)
+
+                self.assertEqual(task.get_current_scene(), Scene.WORLD)
+
+    def test_exploration_marker_without_world_map_arrow_is_not_world_scene(self):
+        task = object.__new__(BaseExploration)
+        task.appear = Mock(side_effect=lambda rule: rule is task.I_CHECK_EXPLORATION)
+        task.is_in_prepare = Mock(return_value=False)
+        task.is_in_battle = Mock(return_value=False)
+        task.find_exploration_reward = Mock(return_value=None)
+        task.is_in_room = Mock(return_value=False)
+
+        self.assertEqual(task.get_current_scene(), Scene.UNKNOWN)
+
+    def test_exploration_battle_exit_control_is_not_misread_as_world_map(self):
+        task = object.__new__(BaseExploration)
+        task.appear = Mock(side_effect=lambda rule: rule is task.I_EXIT)
+        task.is_in_prepare = Mock(return_value=False)
+        task.is_in_battle = Mock(return_value=False)
+        task.find_exploration_reward = Mock(return_value=None)
+        task.is_in_room = Mock(return_value=False)
+
+        self.assertEqual(task.get_current_scene(), Scene.BATTLE_FIGHTING)
+
+    def test_exploration_exit_confirmation_has_its_own_scene(self):
+        task = object.__new__(BaseExploration)
+        task.appear = Mock(side_effect=lambda rule: rule is task.I_E_EXIT_CONFIRM)
+
+        self.assertEqual(task.get_current_scene(), Scene.EXIT_CONFIRM)
+
+    def test_generic_exploration_page_requires_a_world_map_arrow(self):
+        from tasks.GameUi.page import page_exploration
+        task = object.__new__(BaseExploration)
+        task.appear = Mock(side_effect=lambda rule: rule is task.I_CHECK_EXPLORATION)
+
+        self.assertFalse(page_exploration.recognizer.evaluate(task))
+
+        task.appear.side_effect = lambda rule: rule in (
+            task.I_CHECK_EXPLORATION, task.I_EXP_ARROW_RIGHT
+        )
+        self.assertTrue(page_exploration.recognizer.evaluate(task))
+
+    def test_generic_exploration_routes_through_mainline_before_gameplay(self):
+        from tasks.Exploration.page import page_gameplay, page_mainline
+        from tasks.GameUi.page import page_exploration
+
+        self.assertFalse(any(
+            transition.destination == page_gameplay
+            for transition in page_exploration.transitions
+        ))
+        self.assertTrue(any(
+            transition.destination == page_gameplay
+            for transition in page_mainline.transitions
+        ))
+
     def test_exploration_stops_at_either_the_count_or_time_limit(self):
         from datetime import datetime, timedelta
         task = object.__new__(BaseExploration)
@@ -81,6 +147,40 @@ class ExplorationBattleTests(unittest.TestCase):
         task.enter_exploration_chapter()
         task.appear_then_click.assert_called_once_with(task.I_E_EXPLORATION_CLICK, interval=3)
 
+    def test_chapter_selection_does_not_navigate_from_another_scene(self):
+        task = object.__new__(BaseExploration)
+        task.screenshot = Mock()
+        task.get_current_scene = Mock(return_value=Scene.MAIN)
+        task.goto_page = Mock()
+
+        self.assertFalse(task.open_expect_level())
+
+        task.screenshot.assert_called_once_with()
+        task.goto_page.assert_not_called()
+
+    def test_chapter_selection_stops_if_navigation_leaves_the_world_map(self):
+        task = object.__new__(BaseExploration)
+        task.screenshot = Mock()
+        task.get_current_scene = Mock(side_effect=[Scene.WORLD, Scene.MAIN])
+        task.goto_page = Mock()
+
+        self.assertFalse(task.open_expect_level())
+
+        task.goto_page.assert_called_once()
+        self.assertEqual(task.screenshot.call_count, 2)
+
+    def test_chapter_selection_navigation_failure_returns_to_scene_detection(self):
+        from module.exception import GameTooManyClickError
+        task = object.__new__(BaseExploration)
+        task.screenshot = Mock()
+        task.get_current_scene = Mock(return_value=Scene.WORLD)
+        task.goto_page = Mock(side_effect=GameTooManyClickError('tab navigation failed'))
+
+        self.assertFalse(task.open_expect_level())
+
+        task.goto_page.assert_called_once()
+        self.assertEqual(task.screenshot.call_count, 1)
+
     def test_world_wait_yields_to_chapter_battle_or_reward(self):
         for scene in (Scene.MAIN, Scene.ENTRANCE, Scene.BATTLE_PREPARE, Scene.BATTLE_FIGHTING, Scene.REWARD):
             with self.subTest(scene=scene):
@@ -126,6 +226,14 @@ class ExplorationBattleTests(unittest.TestCase):
         self.assertFalse(task.fire(task.I_NORMAL_BATTLE_BUTTON))
         task.collect_exploration_reward.assert_called_once()
         task.recover_exploration_page.assert_not_called()
+
+    def test_exit_confirmation_is_cancelled_during_battle_entry(self):
+        task = self.task([Scene.EXIT_CONFIRM])
+
+        self.assertFalse(task.fire(task.I_NORMAL_BATTLE_BUTTON))
+
+        task.appear_then_click.assert_called_once_with(task.I_UI_CANCEL, interval=0.5)
+        task.run_general_battle.assert_not_called()
 
     def test_verified_battle_starts_only_after_fresh_local_icon_click(self):
         task = self.task([Scene.MAIN, Scene.BATTLE_PREPARE])

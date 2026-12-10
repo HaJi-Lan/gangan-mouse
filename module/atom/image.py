@@ -241,7 +241,7 @@ class RuleImage(RuleImageMallResourceMixin):
         """
         if np.isfinite(result).all():
             return result
-        logger.error("match result contains nan/inf (solid-color region), treated as not matched")
+        logger.debug("match result contains nan/inf (solid-color region), treated as not matched")
         return np.nan_to_num(result, nan=-1.0, posinf=-1.0, neginf=-1.0)
 
     def refresh(self) -> None:
