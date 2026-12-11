@@ -261,6 +261,7 @@ impl Desktop {
                     let completes_action = self.pending_action.as_deref() == event["command"].as_str();
                     if completes_action { self.pending_action = None; }
                     if event["ok"] != true {
+                        if event["command"] == "schema" { self.groups = json!({}); }
                         if event["command"] == "delete" { self.deleting = false; }
                         if event["command"] == "select_desktop_window" {
                             self.preview.reset_target();

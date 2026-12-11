@@ -62,7 +62,7 @@ def save_counter_failure(task, rule, crop, text, score, roi):
         comparisons.append(comparison)
     report = {'time': datetime.now().isoformat(), 'roi': roi, 'raw_text': text,
               'confidence': float(score) if math.isfinite(float(score)) else None,
-              'ocr': 'ppocronnx TextSystem', 'counter_rule': str(rule),
+              'ocr': 'RapidOCR ONNX Runtime', 'counter_rule': str(rule),
               'template_comparisons': comparisons}
     (directory / 'comparison.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     for old in sorted(root.iterdir(), key=lambda p: p.name, reverse=True)[10:]:

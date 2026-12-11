@@ -100,7 +100,7 @@ try:
     mode.limit_count = 3
     import cv2
     import numpy as np
-    from native_ocr import NativeTextSystem
+    from module.ocr.ppocr import TextSystem
 
     task = task_for('GoryouRealm')
     task.in_battle = False
@@ -109,11 +109,11 @@ try:
     ticket = cv2.cvtColor(cv2.imdecode(np.fromfile(fixture, dtype=np.uint8), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
     task.device.image = np.zeros((720, 1280, 3), dtype=np.uint8)
     task.device.image[4:45, 938:1038] = ticket
-    native_ocr = NativeTextSystem(client)
+    ocr = TextSystem()
 
     def read_goryou(image):
         if task.current_count == 1:
-            return native_ocr.ocr_single_line(image)
+            return ocr.ocr_single_line(image)
         return str(1438 - task.current_count), .99
 
     def start_goryou(*args, **kwargs):

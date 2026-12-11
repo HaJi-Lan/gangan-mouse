@@ -4,9 +4,13 @@ from pathlib import Path
 import sys
 import unittest
 from itertools import permutations
+from importlib.util import find_spec
 
 import cv2
 import numpy as np
+
+if find_spec('ppocronnx') is None:
+    raise unittest.SkipTest('Legacy Rust OCR integration requires ppocr-onnx')
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'bridge'))

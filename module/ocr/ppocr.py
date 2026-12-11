@@ -1,56 +1,114 @@
-import ppocronnx.predict_system
+from dataclasses import dataclass
+from threading import RLock
+
+import numpy as np
+from rapidocr import RapidOCR
 
 
-class TextSystem(ppocronnx.predict_system.TextSystem):
+@dataclass
+class BoxedResult:
+    box: np.ndarray
+    crop: object
+    ocr_text: str
+    score: float
+
+
+class TextSystem:
+    """Adapt RapidOCR output and calls to the OCR interface used by the project."""
+
     def __init__(
-            self,
-            use_angle_cls=False,
-            box_thresh=0.6,
-            unclip_ratio=1.6,
-            rec_model_path=None,
-            det_model_path=None,
-            ort_providers=None
+        self,
+        use_angle_cls=False,
+        box_thresh=0.6,
+        unclip_ratio=1.6,
+        rec_model_path=None,
+        det_model_path=None,
+        ort_providers=None,
     ):
-        super().__init__(
-            use_angle_cls=use_angle_cls,
-            box_thresh=box_thresh,
-            unclip_ratio=unclip_ratio,
-            rec_model_path=rec_model_path,
-            det_model_path=det_model_path,
-            ort_providers=ort_providers
-        )
+        params = {
+            "Global.text_score": 0.1,
+            "Global.use_cls": bool(use_angle_cls),
+            "Det.box_thresh": box_thresh,
+            "Det.unclip_ratio": unclip_ratio,
+            "EngineConfig.onnxruntime.use_cuda": False,
+            "EngineConfig.onnxruntime.use_dml": False,
+        }
+        if rec_model_path:
+            params["Rec.model_path"] = rec_model_path
+        if det_model_path:
+            params["Det.model_path"] = det_model_path
+        self.engine = RapidOCR(params=params)
+        self._lock = RLock()
 
-    # def ocr_single_line(self, img):
-    #     img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
-    #     return super().ocr_single_line(img)
-    #
-    # def detect_and_ocr(self, img: np.ndarray,**kwargs):
-    #     img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
-    #     return super().detect_and_ocr(img, **kwargs)
+    def set_char_whitelist(self, chars):
+        raise NotImplementedError("RapidOCR does not expose runtime character whitelists")
 
+    def ocr_single_line(self, image):
+        with self._lock:
+            original_use_det = self.engine.use_det
+            original_use_cls = self.engine.use_cls
+            try:
+                result = self.engine(image, use_det=False, use_cls=False)
+            finally:
+                self.engine.update_params(
+                    use_det=original_use_det,
+                    use_cls=original_use_cls,
+                )
+        if not result or not result.txts:
+            return "", 0.0
+        return result.txts[0], float(result.scores[0])
 
-def sorted_boxes(dt_boxes):
-    """
-    Sort text boxes in order from top to bottom, left to right
-    args:
-        dt_boxes(array):detected text boxes with shape [4, 2]
-    return:
-        sorted boxes(array) with shape [4, 2]
-    """
-    num_boxes = dt_boxes.shape[0]
-    sorted_boxes = sorted(dt_boxes, key=lambda x: (x[0][1], x[0][0]))
-    _boxes = list(sorted_boxes)
+    def detect_and_ocr(
+        self,
+        image,
+        drop_score=0.5,
+        unclip_ratio=None,
+        box_thresh=None,
+        vertical=False,
+    ):
+        with self._lock:
+            engine = self.engine
+            original_score = engine.text_score
+            original_box_thresh = engine.cfg.Det.box_thresh
+            original_unclip_ratio = engine.cfg.Det.unclip_ratio
+            original_use_det = engine.use_det
+            original_use_cls = engine.use_cls
+            original_recognize_txt = engine.recognize_txt
 
-    for i in range(num_boxes - 1):
-        for j in range(i, -1, -1):
-            if abs(_boxes[j + 1][0][1] - _boxes[j][0][1]) < 10 and \
-                    (_boxes[j + 1][0][0] < _boxes[j][0][0]):
-                tmp = _boxes[j]
-                _boxes[j] = _boxes[j + 1]
-                _boxes[j + 1] = tmp
-            else:
-                break
-    return _boxes
+            def rotate_tall_crops(crops):
+                rotated = [
+                    np.ascontiguousarray(np.rot90(crop))
+                    if crop.shape[0] / max(crop.shape[1], 1) >= 1.5
+                    else crop
+                    for crop in crops
+                ]
+                return original_recognize_txt(rotated)
 
-# sorted_boxes() from PaddleOCR 2.6, newer and better than the one in ppocr-onnx
-ppocronnx.predict_system.sorted_boxes = sorted_boxes
+            try:
+                if vertical:
+                    engine.recognize_txt = rotate_tall_crops
+                result = engine(
+                    image,
+                    use_det=True,
+                    text_score=drop_score,
+                    box_thresh=box_thresh,
+                    unclip_ratio=unclip_ratio,
+                )
+                boxes = getattr(result, "boxes", None)
+                texts = getattr(result, "txts", None)
+                scores = getattr(result, "scores", None)
+                if boxes is None or texts is None or scores is None:
+                    return []
+                return [
+                    BoxedResult(np.asarray(box), None, text, float(score))
+                    for box, text, score in zip(boxes, texts, scores)
+                ]
+            finally:
+                engine.update_params(
+                    text_score=original_score,
+                    box_thresh=original_box_thresh,
+                    unclip_ratio=original_unclip_ratio,
+                    use_det=original_use_det,
+                    use_cls=original_use_cls,
+                )
+                engine.recognize_txt = original_recognize_txt

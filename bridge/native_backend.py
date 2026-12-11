@@ -295,7 +295,5 @@ def install_native_backend():
     Window._desktop_press = desktop_press
     Window.move_desktop_window_message = desktop_move
     Window.draw_window_message = desktop_draw
-    from native_ocr import install_native_ocr
-    install_native_ocr(client, mode)
-    logger.info(f'Rust device/vision backend active: {mode}; template maps and local OCR normalization/inference/CTC/box filtering use Rust; SIFT remains Python')
+    logger.info(f'Rust device/vision backend active: {mode}; template maps use Rust; OCR uses RapidOCR with ONNX Runtime')
     return client

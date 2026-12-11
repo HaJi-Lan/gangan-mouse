@@ -119,6 +119,10 @@ class StateMachine(BaseTask):
             limit = getattr(self.conf.general_climb, f'{self.climb_type}_limit', 0)
             return 0 if not limit else limit
 
+        if getattr(self.conf.general_climb, f'{self.climb_type}_limit', None) is None:
+            logger.info(f'Climb type {self.climb_type} has no configured count, skipping')
+            raise LimitCountOut
+
         # 超过运行时间
         if self.limit_time is not None and datetime.now() - self.start_time >= self.limit_time:
             logger.info(f"Climb type {self.climb_type} time out")

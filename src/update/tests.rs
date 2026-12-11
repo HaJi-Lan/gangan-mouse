@@ -260,6 +260,22 @@ fn checks_github_main_ignoring_previous_update_source_settings() {
 }
 
 #[test]
+fn github_fetch_tries_the_official_mirror_then_acceleration_proxies_in_order() {
+    assert_eq!(fetch_repositories(GITHUB_REPOSITORY), [
+        GITHUB_REPOSITORY,
+        GITEE_REPOSITORY,
+        "https://gh-proxy.com/https://github.com/HaJi-Lan/gangan-mouse",
+        "https://gh-proxy.org/https://github.com/HaJi-Lan/gangan-mouse",
+        "https://ghfast.top/https://github.com/HaJi-Lan/gangan-mouse",
+    ]);
+}
+
+#[test]
+fn custom_fetch_sources_do_not_use_github_proxies() {
+    assert_eq!(fetch_repositories("../local/fixture.git"), ["../local/fixture.git"]);
+}
+
+#[test]
 fn checks_dev_branch_without_changing_origin_or_installing() {
     let f = Fixture::new();
     assert!(f.check(Branch::Dev).err().unwrap().contains("尚未提供 dev"));

@@ -797,17 +797,27 @@ impl Desktop {
                     for field in fields {
                         let key = field["name"].as_str().unwrap_or("");
                         let title = self.label(key);
+                        let climb_limit_field = self.task == "ActivityShikigami"
+                            && matches!(key, "pass_limit" | "ap_limit" | "boss_limit" | "ap100_limit");
                         let note = help::description(&self.translations, key, field["description"].as_str());
                         let id = self.key(&group, key);
                         let mut value = self.editor.value(&id).unwrap_or(&field["value"]).clone();
                         let changed = value != field["value"];
                         ui.push_id((&self.selected.clone(), &self.task.clone(), &group, key), |ui| {
                             ui.add_space(5.0);
-                            ui.horizontal(|ui| {
-                                let label_width = (ui.available_width() * 0.42).clamp(110.0, 200.0);
+                            egui::Grid::new("field_row").num_columns(2).min_col_width(110.0)
+                                .max_col_width(360.0).spacing([12.0, 0.0]).show(ui, |ui| {
+                                let label_width = if climb_limit_field {
+                                    200.0
+                                } else {
+                                    (ui.available_width() * 0.42).clamp(110.0, 200.0)
+                                };
                                 let label = if changed { format!("{title} ·") } else { title.clone() };
-                                ui.add_sized([label_width, 24.0], egui::Label::new(RichText::new(label).strong()
-                                    .color(if changed { ACCENT } else { INK })).wrap().halign(egui::Align::Min)).on_hover_text(&note);
+                                let label_text = RichText::new(label).strong()
+                                    .color(if changed { ACCENT } else { INK });
+                                let label_text = if climb_limit_field { label_text.size(14.0) } else { label_text };
+                                ui.add_sized([label_width, 30.0], egui::Label::new(label_text).wrap()
+                                    .halign(egui::Align::Min)).on_hover_text(&note);
                                 if let Some(options) = field["enumEnum"].as_array() {
                                     let current = value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string());
                                     egui::ComboBox::from_id_salt("value").width((ui.available_width() - 8.0).min(300.0)).selected_text(self.label(&current)).show_ui(ui, |ui| {
@@ -821,12 +831,17 @@ impl Desktop {
                                     ui.checkbox(&mut checked, status);
                                     value = Value::Bool(checked);
                                 } else {
-                                    let mut text = value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string());
+                                    let mut text = if climb_limit_field && value.is_null() {
+                                        String::new()
+                                    } else {
+                                        value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string())
+                                    };
                                     let width = ui.available_width().min(360.0);
                                     if ui.add(egui::TextEdit::singleline(&mut text).desired_width(width).margin(egui::vec2(6.0, 4.0))).changed() {
                                         value = Value::String(text);
                                     }
                                 }
+                                ui.end_row();
                             });
                             if self.show_help && !note.is_empty() {
                                 if note.contains('\n') || note.chars().count() > 90 {
@@ -840,7 +855,9 @@ impl Desktop {
                             }
                             ui.add_space(3.0);
                         });
-                        self.editor.change(id, Draft { value, kind:field["type"].as_str().unwrap_or("").into(), title }, &field["value"]);
+                        let kind = if climb_limit_field { "optional_integer" }
+                            else { field["type"].as_str().unwrap_or("") };
+                        self.editor.change(id, Draft { value, kind:kind.into(), title }, &field["value"]);
                     }
                 });
             });

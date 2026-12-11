@@ -8,6 +8,8 @@ import numpy as np
 from functools import wraps
 from typing import List
 
+from module.device import pkg_resources as _pkg_resources
+
 import websockets
 from adbutils.errors import AdbError
 from uiautomator2 import _Service
@@ -404,7 +406,7 @@ class Minitouch(Connection):
     _minitouch_port: int = 0
     _minitouch_client: socket.socket
     _minitouch_pid: int
-    _minitouch_ws: websockets.WebSocketClientProtocol
+    _minitouch_ws: websockets.ClientConnection
     max_x: int
     max_y: int
     max_pressure: int = 100

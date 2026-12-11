@@ -210,8 +210,28 @@ fn plan_for(layout: &Layout) -> Result<UpdatePlan, String> {
 }
 
 fn fetch_commit(layout: &Layout, repository: &str, reference: &str) -> Result<String, String> {
-    git(layout, &["fetch", "--no-tags", "--", repository, reference])?;
-    git(layout, &["rev-parse", "FETCH_HEAD^{commit}"])
+    let repositories = fetch_repositories(repository);
+    let mut errors = Vec::new();
+    for candidate in repositories {
+        match git(layout, &["fetch", "--no-tags", "--", &candidate, reference]) {
+            Ok(_) => return git(layout, &["rev-parse", "FETCH_HEAD^{commit}"]),
+            Err(error) => errors.push(format!("{candidate}: {error}")),
+        }
+    }
+    Err(format!("鏃犳硶浠庢墍鏈夋洿鏂版簮鑾峰彇鎻愪氦銆俓n{}", errors.join("\n")))
+}
+
+fn fetch_repositories(repository: &str) -> Vec<String> {
+    if !same_source(repository, GITHUB_REPOSITORY) {
+        return vec![repository.to_owned()];
+    }
+
+    let github_url = repository.strip_suffix(".git").unwrap_or(repository);
+    let mut repositories = vec![repository.to_owned(), GITEE_REPOSITORY.to_owned()];
+    repositories.extend(["gh-proxy.com", "gh-proxy.org", "ghfast.top"]
+        .into_iter()
+        .map(|host| format!("https://{host}/{github_url}")));
+    repositories
 }
 
 fn contains_commit(layout: &Layout, tip: &str, commit: &str) -> Result<bool, String> {

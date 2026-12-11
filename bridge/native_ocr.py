@@ -8,10 +8,7 @@ from native_backend import array_bytes
 
 
 def uses_native_ocr(deploy):
-    if not os.environ.get('GANGAN_NATIVE_EXE') or os.environ.get('GANGAN_NATIVE_MODE', 'rust') != 'rust':
-        return False
-    address = str(deploy.OcrClientAddress or '127.0.0.1:22268').removeprefix('tcp://')
-    return not deploy.UseOcrServer or address.split(':')[0] in ('127.0.0.1', 'localhost')
+    return False
 
 
 class NativePredictor:

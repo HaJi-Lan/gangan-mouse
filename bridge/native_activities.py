@@ -23,11 +23,18 @@ class ActivityTask(NativeTask):
             if climb.limit_time_enable:
                 elapsed = (datetime.now() - self.start_time).total_seconds()
                 remaining_seconds = climb.limit_time_v.total_seconds() - elapsed
+            modes = []
+            for mode in climb.run_sequence_v:
+                configured_limit = getattr(climb, f'{mode}_limit', None)
+                if configured_limit is None:
+                    continue
+                modes.append(dict(
+                    mode=mode,
+                    limit=max(0, configured_limit) if climb.limit_count_enable else None,
+                    preset=getattr(self.conf.general_battle, f'enable_{mode}_preset', False),
+                ))
             return dict(
-                modes=[dict(mode=mode, limit=max(0, getattr(climb, f'{mode}_limit', 0) or 0)
-                            if climb.limit_count_enable else None,
-                            preset=getattr(self.conf.general_battle, f'enable_{mode}_preset', False))
-                       for mode in climb.run_sequence_v],
+                modes=modes,
                 remaining_seconds=remaining_seconds,
                 random_sleep=climb.random_sleep,
             )

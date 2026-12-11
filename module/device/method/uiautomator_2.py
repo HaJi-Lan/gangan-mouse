@@ -6,6 +6,8 @@ from functools import wraps
 from json.decoder import JSONDecodeError
 from subprocess import list2cmdline
 
+from module.device import pkg_resources as _pkg_resources
+
 import uiautomator2 as u2
 from adbutils.errors import AdbError
 from lxml import etree

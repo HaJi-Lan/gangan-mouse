@@ -31,11 +31,15 @@ pub struct Draft { pub value: Value, pub kind: String, pub title: String }
 
 impl Draft {
     fn parsed(&self) -> Result<Value, String> {
-        if self.kind != "integer" && self.kind != "number" { return Ok(self.value.clone()); }
+        if self.kind == "optional_integer" && self.value.as_str().is_some_and(|value| value.trim().is_empty()) {
+            return Ok(Value::Null);
+        }
+        let integer = self.kind == "integer" || self.kind == "optional_integer";
+        if !integer && self.kind != "number" { return Ok(self.value.clone()); }
         let number = if self.value.is_number() { Some(self.value.clone()) }
             else { serde_json::from_str::<Value>(self.value.as_str().unwrap_or("").trim()).ok() };
         match number {
-            Some(v) if v.is_number() && (self.kind != "integer" || v.is_i64() || v.is_u64()) => Ok(v),
+            Some(v) if v.is_number() && (!integer || v.is_i64() || v.is_u64()) => Ok(v),
             _ => Err(format!("{}：请输入有效的{}", self.title, if self.kind == "integer" { "整数" } else { "数字" })),
         }
     }
@@ -141,6 +145,16 @@ mod tests {
         assert!(e.next_request().is_none());
         e.discard("a");
         assert_eq!(e.count("b"), 1);
+    }
+    #[test]
+    fn blank_optional_integer_is_saved_as_null() {
+        let mut editor = Editor::default();
+        editor.change(key("a"), Draft {
+            value:json!(""), kind:"optional_integer".into(), title:"tower count".into(),
+        }, &json!(50));
+        editor.begin("a", None).unwrap();
+        let request = editor.next_request().unwrap();
+        assert!(request["value"].is_null());
     }
     #[test]
     fn old_ack_cannot_erase_a_newer_value() {

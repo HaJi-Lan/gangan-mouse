@@ -16,6 +16,7 @@ import requests
 
 REPOSITORY = 'https://github.com/HaJi-Lan/gangan-mouse'
 RELEASE_API = 'https://api.github.com/repos/HaJi-Lan/gangan-mouse/releases/latest'
+GITHUB_PROXIES = ('gh-proxy.com', 'gh-proxy.org', 'ghfast.top')
 TAG = r'V[0-9]+(?:\.[0-9]+){1,2}'
 MAX_ARCHIVE = 2 * 1024**3
 MAX_UNPACKED = 8 * 1024**3
@@ -28,9 +29,25 @@ def archive_name(tag):
     return f'GanganMouse-{tag}-Windows-x64.zip'
 
 
+def github_urls(url):
+    return [url, *(f'https://{host}/{url}' for host in GITHUB_PROXIES)]
+
+
+def get_github(url, requester=None, **kwargs):
+    errors = []
+    requester = requester or requests.get
+    for candidate in github_urls(url):
+        try:
+            response = requester(candidate, **kwargs)
+            response.raise_for_status()
+            return response
+        except requests.RequestException as error:
+            errors.append(f'{candidate}: {error}')
+    raise requests.RequestException('All GitHub sources failed. ' + ' | '.join(errors))
+
+
 def resolve():
-    response = requests.get(RELEASE_API, timeout=(15, 30), headers={'User-Agent': 'GanganMouse-Updater'})
-    response.raise_for_status()
+    response = get_github(RELEASE_API, timeout=(15, 30), headers={'User-Agent': 'GanganMouse-Updater'})
     release = response.json()
     tag = release['tag_name']
     if release['draft'] or release['prerelease']:
@@ -106,9 +123,9 @@ def stage(tag, expected_size, expected_hash, commit, target, report=lambda stage
                                for key, value in requests.utils.get_environ_proxies(url).items()
                                if key in ('http', 'https', 'all') and value}
             session.verify = os.environ.get('REQUESTS_CA_BUNDLE') or os.environ.get('CURL_CA_BUNDLE') or True
-            with session.get(url, headers={'User-Agent': 'GanganMouse-Updater'},
-                             stream=True, timeout=(20, 90)) as response:
-                response.raise_for_status()
+            with get_github(url, requester=session.get,
+                            headers={'User-Agent': 'GanganMouse-Updater'},
+                            stream=True, timeout=(20, 90)) as response:
                 for block in response.iter_content(CHUNK):
                     downloaded += len(block)
                     if downloaded > expected_size:

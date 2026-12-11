@@ -270,7 +270,9 @@ class ConfigModel(ConfigBase):
                     item["description"] = value["description"]
                 item["default"] = value["default"]
                 item["value"] = jsons[key] if key in jsons else value["default"]
-                item["type"] = value["type"] if "type" in value else "enum"
+                item["type"] = value["type"] if "type" in value else next(
+                    (variant.get("type", "enum") for variant in value.get("anyOf", [])
+                     if variant.get("type") != "null"), "enum")
                 if '$ref' in value:  # list
                     enum_key = re.search(r"/([^/]+)$", value['$ref']).group(1)
                     item["enumEnum"] = definitions[enum_key]["enum"]
@@ -333,9 +335,7 @@ class ConfigModel(ConfigBase):
                 if k not in group:
                     continue
                 group_object = v[index] if group_object is None else None
-        argument_object = getattr(group_object, argument, None)
-
-        if argument_object is None:
+        if group_object is None or not hasattr(group_object, argument):
             logger.error(f'Set arg {task}.{group}.{argument}.{value} failed')
             return False
 

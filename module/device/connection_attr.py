@@ -3,6 +3,8 @@
 import os
 import re
 
+from module.device import pkg_resources as _pkg_resources
+
 import adbutils
 import uiautomator2 as u2
 from adbutils import AdbClient, AdbDevice
