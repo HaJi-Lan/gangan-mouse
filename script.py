@@ -87,6 +87,7 @@ class Script:
 
     def run(self, command: str) -> bool:
         """Run one task in this process."""
+        task = None
         try:
             device = self.device
             device.stuck_record_clear()
@@ -98,8 +99,14 @@ class Script:
             module_path = Path.cwd() / 'tasks' / command / (module_name + '.py')
             logger.info(f'module_path: {module_path}, module_name: {module_name}')
             task_module = load_module(module_name, str(module_path))
-            task_module.ScriptTask(config=self.config, device=device).run()
+            task = task_module.ScriptTask(config=self.config, device=device)
+            task.run()
         except TaskEnd:
+            if task is not None and self._limit_reached(task):
+                from tasks.Script.config_optimization import LimitReachedAction
+                if self.config.script.optimization.limit_reached_action == LimitReachedAction.GOTO_MAIN:
+                    from tasks.GameUi.page import page_main
+                    task.goto_page(page_main)
             return True
         except GameNotRunningError as error:
             logger.error(error)
@@ -114,3 +121,16 @@ class Script:
                     logger.warning('御魂已满，请清理背包')
             return False
         return True
+
+    @staticmethod
+    def _limit_reached(task) -> bool:
+        """Return whether a task ended after reaching its configured time or count limit."""
+        start_time = getattr(task, 'start_time', None)
+        limit_time = getattr(task, 'limit_time', None)
+        if start_time is not None and limit_time is not None:
+            if datetime.now() - start_time >= limit_time:
+                return True
+
+        current_count = getattr(task, 'current_count', None)
+        limit_count = getattr(task, 'limit_count', None)
+        return current_count is not None and limit_count is not None and current_count >= limit_count
