@@ -472,13 +472,6 @@
       "bondling_stone_enable": false,
       "bondling_stone_class": "镇墓兽"
     },
-    "bondling_switch_soul": {
-      "auto_switch_soul": false,
-      "tomb_guard_switch": "-1,-1",
-      "snowball_switch": "-1,-1",
-      "little_kuro_switch": "-1,-1",
-      "azure_basan_switch": "-1,-1"
-    },
     "invite_config": {
       "invite_number": "one",
       "friend_1": "",

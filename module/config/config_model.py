@@ -27,7 +27,6 @@ from tasks.Sougenbi.config import Sougenbi
 from tasks.FallenSun.config import FallenSun
 from tasks.EternitySea.config import EternitySea
 from tasks.SixRealms.config import SixRealms
-from tasks.SoulsTidy.config import SoulsTidy
 from tasks.OtherWorldTwilight.config import OtherWorldTwilight
 from tasks.RealmRaid.config import RealmRaid
 from tasks.AbyssShadows.config import AbyssShadows
@@ -68,7 +67,6 @@ class ConfigModel(ConfigBase):
     eternity_sea: EternitySea = Field(default_factory=EternitySea)
     six_realms: SixRealms = Field(default_factory=SixRealms)
     other_world_twilight: OtherWorldTwilight = Field(default_factory=OtherWorldTwilight)
-    souls_tidy: SoulsTidy = Field(default_factory=SoulsTidy)
 
     # 这些是活动的
     activity_shikigami: ActivityShikigami = Field(default_factory=ActivityShikigami)

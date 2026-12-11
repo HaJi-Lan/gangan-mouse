@@ -111,6 +111,6 @@ class Script:
                 from tasks.Utils.post_diagnotor import PostDiagnotor, AnalyzeType
                 image = getattr(self.device, 'image', None)
                 if image is not None and PostDiagnotor().handle(error, command, image) == AnalyzeType.SoulOverflow:
-                    logger.warning('御魂已满，请手动执行御魂整理或清理背包')
+                    logger.warning('御魂已满，请清理背包')
             return False
         return True

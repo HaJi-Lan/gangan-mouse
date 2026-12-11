@@ -27,7 +27,7 @@ import script
 catalog = json.loads(Path('assets/task-catalog.json').read_text('utf-8'))
 commands = {command for group in catalog.values() for command in group}
 commands.difference_update(('Script', 'GlobalGame'))
-commands.update(('GotoMain', 'SoulsTidy'))
+commands.add('GotoMain')
 for command in sorted(commands):
     script.load_module('script_task', str(Path('tasks') / command / 'script_task.py'))
 PageRegistry.load_all_pages()

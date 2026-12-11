@@ -31,7 +31,6 @@ pub(super) enum Step {
     HyakkiOne,
     HyakkiProgress { count: i64 },
     BondlingMoney,
-    BondlingSwitchSoul,
     BondlingSelectArea,
     BondlingSetCount { limit: Option<i64> },
     BondlingRequireSolo,
@@ -42,7 +41,6 @@ pub(super) enum Step {
     BondlingSelectStone { index: u8 },
     BondlingUseStone { enabled: bool },
     BondlingSearchBatch,
-    BondlingSwitchCaptureSoul,
     BondlingCaptureSettings,
     BondlingCatch,
 }
@@ -122,7 +120,6 @@ pub(super) fn bondling<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
             return bondling_finish(io);
         }
     }
-    step::<(), _, _>(io, Step::BondlingSwitchSoul)?;
     io.call::<()>(Action::Goto { page: "bondling_fairyland" })?;
     step::<(), _, _>(io, Step::BondlingSetCount { limit: settings.limit })?;
     step::<(), _, _>(io, Step::BondlingSelectArea)?;
@@ -163,7 +160,6 @@ pub(super) fn bondling<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
             }
             if settings.allow_search && matches!(settings.role, Role::Alone) {
                 if step::<bool, _, _>(io, Step::BondlingSearchBatch)? {
-                    step::<(), _, _>(io, Step::BondlingSwitchCaptureSoul)?;
                     continue;
                 }
             } else {

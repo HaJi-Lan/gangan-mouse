@@ -11,13 +11,12 @@ from tasks.Component.Costume.config import ShikigamiType
 from tasks.Component.SwitchSoul.assets import SwitchSoulAssets
 from tasks.Component.SwitchSoul.switch_soul import SwitchSoul
 from tasks.SoulsTidy.assets import SoulsTidyAssets
-from tasks.SoulsTidy.script_task import ScriptTask as SoulsTidyTask
 
 
 class ScriptTask(GameUi, SwitchSoul, SwitchSoulAssets, SoulsTidyAssets):
     """
     快速回归测试：验证幕间（式神录）皮肤映射是否正确生效。
-    路径：主页 -> 式神录；并在式神录中检测御魂切换与御魂整理的关键识别点。
+    路径：主页 -> 式神录；并在式神录中检测御魂切换的关键识别点。
     """
 
     def run(self):
@@ -37,7 +36,7 @@ class ScriptTask(GameUi, SwitchSoul, SwitchSoulAssets, SoulsTidyAssets):
             [self.I_SOU_SWITCH_3, 0],
             [self.I_SOU_SWITCH_4, 0],
             [self.I_UI_CONFIRM, 0],
-            # SoulsTidy - 御魂页面关键元素
+            # 御魂页面关键元素
             [self.I_ST_SOULS, 0],
             [self.I_ST_REPLACE, 0],
             [self.I_ST_TIDY, 0],
@@ -68,8 +67,6 @@ class ScriptTask(GameUi, SwitchSoul, SwitchSoulAssets, SoulsTidyAssets):
         # 测试御魂切换功能 (1-7组，每组1-4切换)
         self.test_switch_soul_all_groups()
         
-        # 测试御魂奉纳功能
-        self.test_souls_tidy_donation()
 
     def set_costume(self, costume: ShikigamiType = ShikigamiType.COSTUME_SHIKIGAMI_DEFAULT):
         self.config.model.global_game.costume_config.costume_shikigami_type = costume
@@ -101,55 +98,6 @@ class ScriptTask(GameUi, SwitchSoul, SwitchSoulAssets, SoulsTidyAssets):
         # 退出式神录
         self.exit_shikigami_records()
         logger.info('Switch Soul Test - All Groups completed')
-
-    def test_souls_tidy_donation(self):
-        """
-        测试御魂奉纳功能
-        """
-        logger.hr('Souls Tidy Donation Test')
-        
-        # 进入式神录
-        self.goto_page(page_shikigami_records)
-        
-        # 进入御魂界面
-        souls_tidy_task = SoulsTidyTask(self.config, self.device)
-        souls_tidy_task.goto_souls()
-        
-        # 检查御魂界面关键元素
-        detection_count = 0
-        timer = Timer(5)
-        timer.start()
-        while 1:
-            self.screenshot()
-            logger.info('Detecting souls tidy interface elements...')
-            
-            # 检查御魂界面元素
-            if self.appear(self.I_ST_GREED):
-                detection_count += 1
-                logger.info('Detected I_ST_GREED')
-            if self.appear(self.I_ST_TIDY):
-                detection_count += 1
-                logger.info('Detected I_ST_TIDY')
-            if self.appear(self.I_ST_REPLACE):
-                detection_count += 1
-                logger.info('Detected I_ST_REPLACE')
-            if self.appear(self.I_ST_BONGNA):
-                detection_count += 1
-                logger.info('Detected I_ST_BONGNA')
-                
-            if timer.reached():
-                logger.info('Souls tidy detection test over')
-                break
-        
-        logger.info(f'Detected {detection_count} souls tidy interface elements')
-        
-        # 退回到式神录
-        souls_tidy_task.back_records()
-        
-        # 退出式神录
-        self.goto_page(page_main)
-        logger.info('Souls Tidy Donation Test completed')
-
 
 if __name__ == '__main__':
     from module.config.config import Config
