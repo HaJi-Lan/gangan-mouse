@@ -1,13 +1,10 @@
 # This Python file uses the following encoding: utf-8
 # @author runhey
 # github https://github.com/runhey
-from datetime import time, timedelta
-from pydantic import BaseModel, Field, validator, field_validator, model_validator
+from pydantic import BaseModel, Field
 from enum import Enum
 
-from module.logger import logger
-
-from tasks.Component.config_base import ConfigBase, TimeDelta, Time
+from tasks.Component.config_base import ConfigBase
 from typing import Optional
 
 
@@ -17,10 +14,6 @@ class ApMode(str, Enum):
 
 
 class GeneralClimb(ConfigBase):
-    limit_time_enable: bool = Field(default=True, description='limit_time_enable_help')
-    limit_time: Time = Field(default=Time(minute=30), description='限制爬塔运行总时间')
-    # boss_limit_time: Time = Field(default=Time(minute=5), description='boss单局限制时间')
-    limit_count_enable: bool = Field(default=True, description='limit_count_enable_help')
     pass_limit: Optional[int] = Field(default=50, description='门票爬塔的最大次数')
     ap_limit: Optional[int] = Field(default=300, description='体力爬塔的最大次数')
     boss_limit: Optional[int] = Field(default=20, description='boss战爬塔的最大次数')
@@ -37,33 +30,9 @@ class GeneralClimb(ConfigBase):
     random_sleep: bool = Field(default=False, description='是否启用在点击战斗前随机休息')
 
     @property
-    def limit_time_v(self) -> timedelta:
-        if isinstance(self.limit_time, time):
-            return timedelta(hours=self.limit_time.hour, minutes=self.limit_time.minute,
-                             seconds=self.limit_time.second)
-        return self.limit_time
-
-    @property
     def run_sequence_v(self) -> list[str]:
         self.valid_run_sequence()
         return [climb_type.strip() for climb_type in self.run_sequence.split(',')]
-
-    def get_single_limit_time(self, climb_type: str, default: timedelta = None) -> Optional[timedelta]:
-        """
-        获取单局限制时间
-        :param climb_type: 爬塔类型
-        :param default: 默认限制时间
-        :return: 单局限制时间 or default
-        """
-        if not climb_type:
-            return default
-        if getattr(self, f'{climb_type}_limit_time', None) is not None:
-            limit_time = getattr(self, f'{climb_type}_limit_time')
-            if isinstance(limit_time, time):
-                return timedelta(hours=limit_time.hour, minutes=limit_time.minute,
-                                 seconds=limit_time.second)
-            return limit_time
-        return default
 
     # @model_validator(mode='after')
     def valid_run_sequence(self):
@@ -77,22 +46,3 @@ class GeneralClimb(ConfigBase):
             if climb_type not in label_set:
                 raise ValueError(f'run sequence can only be one of {", ".join(label_set)}, now is {climb_type}')
         return self
-
-    @validator('limit_time', pre=True, always=True)
-    def parse_limit_time(cls, value):
-        if isinstance(value, str):
-            if value.isdigit():
-                try:
-                    value = int(value)
-                except ValueError:
-                    logger.warning('Invalid limit_time value. Expected format: seconds')
-                    return time(hour=0, minute=30, second=0)
-                delta = timedelta(seconds=value)
-                return time(hour=delta.seconds // 3600, minute=delta.seconds // 60 % 60, second=delta.seconds % 60)
-            else:
-                try:
-                    return time.fromisoformat(value)
-                except ValueError:
-                    logger.warning('Invalid limit_time value. Expected format: HH:MM:SS')
-                    return time(hour=0, minute=30, second=0)
-        return value

@@ -381,7 +381,12 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
                     find_flag = self.I_UP_EXP
             
             # 尝试寻找 UP 图标
-            if self.appear(find_flag):
+            if up_type == UpType.DARUMAA:
+                found_up = find_flag.sift_match(self.device.image, min_good_matches=6)
+            else:
+                found_up = self.appear(find_flag)
+
+            if found_up:
                 # 获取 UP 图标的坐标和中心点
                 x, y, w, h = find_flag.roi_front
                 x_center, y_center = find_flag.front_center()

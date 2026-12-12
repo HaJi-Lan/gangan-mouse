@@ -3,7 +3,6 @@
 # github https://github.com/runhey
 from enum import Enum, auto
 from time import sleep
-from datetime import datetime, timedelta
 import cv2
 import numpy as np
 import random
@@ -75,10 +74,6 @@ def _prepare_image_for_ocr(image: np.ndarray, asset: RuleOcr) -> np.ndarray:
     return image_copy
 
 
-class LimitTimeOut(Exception):
-    pass
-
-
 class LimitCountOut(Exception):
     pass
 
@@ -123,12 +118,8 @@ class StateMachine(BaseTask):
             logger.info(f'Climb type {self.climb_type} has no configured count, skipping')
             raise LimitCountOut
 
-        # 超过运行时间
-        if self.limit_time is not None and datetime.now() - self.start_time >= self.limit_time:
-            logger.info(f"Climb type {self.climb_type} time out")
-            raise LimitTimeOut
         # 次数达到限制
-        if self.conf.general_climb.limit_count_enable and get_count(self) >= get_limit(self):
+        if get_count(self) >= get_limit(self):
             logger.info(f"Climb type {self.climb_type} count limit reached")
             raise LimitCountOut
 
@@ -153,9 +144,6 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
     """
 
     def run(self) -> None:
-        climb = self.conf.general_climb
-        self.limit_time = climb.limit_time_v if climb.limit_time_enable else None
-        #
         for climb_type in self.conf.general_climb.run_sequence_v:
             # 进入到活动的主页面，不是具体的战斗页面
             self.goto_page(game.page_climb_act)
@@ -173,8 +161,6 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
                         continue
                     if self.appear_then_click(self.I_UI_BACK_RED, interval=1.5):
                         continue
-            except LimitTimeOut as e:
-                break
             finally:
                 # 切换下一个爬塔类型
                 self.switch_next()

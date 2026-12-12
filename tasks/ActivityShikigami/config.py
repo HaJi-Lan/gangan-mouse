@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from tasks.Component.GeneralBattle.config_general_battle import GreenMarkType
 from tasks.Component.config_scheduler import Scheduler
-from tasks.Component.config_base import ConfigBase, TimeDelta
+from tasks.Component.config_base import ConfigBase
 from tasks.Component.BaseActivity.config_activity import GeneralClimb
 
 

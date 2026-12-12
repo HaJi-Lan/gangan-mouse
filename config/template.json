@@ -388,9 +388,6 @@
       "enable": false
     },
     "general_climb": {
-      "limit_time_enable": true,
-      "limit_time": "00:30:00",
-      "limit_count_enable": true,
       "pass_limit": 50,
       "ap_limit": 300,
       "boss_limit": 20,

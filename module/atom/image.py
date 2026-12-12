@@ -512,7 +512,7 @@ class RuleImage(RuleImageMallResourceMixin):
         if self.is_sift_flann:
             return self.sift_match(image, show=True)
 
-    def sift_match(self, image: np.array, show=False) -> bool:
+    def sift_match(self, image: np.array, show=False, min_good_matches: int = 10) -> bool:
         """
         特征匹配，同样会修改 roi_front
         :param image: 是游戏的截图，就是转通道后的截图
@@ -521,6 +521,9 @@ class RuleImage(RuleImageMallResourceMixin):
         """
         source = self.corp(image)
         kp, des = self.sift.detectAndCompute(source, None)
+        template_des = self.des
+        if des is None or template_des is None:
+            return False
         # 参数1：index_params
         #    对于SIFT和SURF，可以传入参数index_params=dict(algorithm=FLANN_INDEX_KDTREE, trees=5)。
         #    对于ORB，可以传入参数index_params=dict(algorithm=FLANN_INDEX_LSH, table_number=6, key_size=12）。
@@ -532,15 +535,18 @@ class RuleImage(RuleImageMallResourceMixin):
         # 利用创建好的特征匹配器利用k近邻算法来用模板的特征描述符去匹配图像的特征描述符，k指的是返回前k个最匹配的特征区域
         # 返回的是最匹配的两个特征点的信息，返回的类型是一个列表，列表元素的类型是Dmatch数据类型，具体是什么我也不知道
         # 第一个参数是小图的des, 第二个参数是大图的des
-        matches = flann.knnMatch(self.des, des, k=2)
+        matches = flann.knnMatch(template_des, des, k=2)
 
         good = []
         result = True
-        for i, (m, n) in enumerate(matches):
+        for pair in matches:
+            if len(pair) < 2:
+                continue
+            m, n = pair
             # 设定阈值, 距离小于对方的距离的0.7倍我们认为是好的匹配点.
             if m.distance < 0.6 * n.distance:
                 good.append(m)
-        if len(good) >= 10:
+        if len(good) >= min_good_matches:
             src_pts = float32([self.kp[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
             dst_pts = float32([kp[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
 
@@ -549,7 +555,8 @@ class RuleImage(RuleImageMallResourceMixin):
             # 创建一个包含模板图像四个角坐标的数组
             w, h = self.roi_front[2], self.roi_front[3]
             pts = float32([[0, 0], [0, h - 1], [w - 1, h - 1], [w - 1, 0]]).reshape(-1, 1, 2)
-            if m is None:
+            min_inliers = max(4, min_good_matches // 2)
+            if m is None or mask is None or int(mask.sum()) < min_inliers:
                 result = False
             else:
                 dst = int32(cv2.perspectiveTransform(pts, m))
@@ -569,7 +576,10 @@ class RuleImage(RuleImageMallResourceMixin):
             # 准备一个空的掩膜来绘制好的匹配
             mask_matches = [[0, 0] for i in range(len(matches))]
             # 向掩膜中添加数据
-            for i, (m, n) in enumerate(matches):
+            for i, pair in enumerate(matches):
+                if len(pair) < 2:
+                    continue
+                m, n = pair
                 if m.distance < 0.6 * n.distance:  # 理论上0.7最好
                     mask_matches[i] = [1, 0]
             img_matches = cv2.drawMatchesKnn(self.image, self.kp, source, kp, matches, None,
