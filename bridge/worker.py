@@ -456,8 +456,7 @@ class Runtime:
             if owner := self.window_owner(pid, name):
                 raise ValueError(f'该窗口正在由配置 {owner} 控制')
         from module.server.setting import State
-        from native_ocr import uses_native_ocr
-        if State.deploy_config.StartOcrServer and not uses_native_ocr(State.deploy_config):
+        if State.deploy_config.StartOcrServer:
             from module.ocr.rpc import ensure_ocr_server_started
             if not ensure_ocr_server_started():
                 raise RuntimeError('OCR 服务未就绪，请检查日志')

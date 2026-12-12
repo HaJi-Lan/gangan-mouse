@@ -1,10 +1,7 @@
 //! Device/vision worker. JSON headers followed by exact-length image/tensor buffers.
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
-mod ocr;
-mod ctc;
 mod vision;
-mod preprocess;
 pub(crate) mod config_file;
 #[cfg(windows)]
 mod gdi;
@@ -44,7 +41,6 @@ pub fn serve() -> Result<(), String> {
     let mut input = std::io::stdin().lock();
     let mut output = protocol_output()?;
     let mut line = String::new();
-    let mut ocr = ocr::OcrEngine::default();
     let mut matcher = vision::Matcher::default();
     loop {
         line.clear();
@@ -54,7 +50,7 @@ pub fn serve() -> Result<(), String> {
         if len > 64*1024*1024 { return Err("request too large".into()); }
         let mut data = vec![0; len];
         input.read_exact(&mut data).map_err(|e| e.to_string())?;
-        let (mut reply, bytes) = match execute(&request, &data, &mut ocr, &mut matcher) {
+        let (mut reply, bytes) = match execute(&request, &data, &mut matcher) {
             Ok((reply, bytes)) => (reply, bytes),
             Err(error) => (json!({"ok":false,"error":error}), Vec::new()),
         };
@@ -64,40 +60,10 @@ pub fn serve() -> Result<(), String> {
     }
 }
 
-fn execute(r: &Value, data: &[u8], ocr: &mut ocr::OcrEngine, matcher: &mut vision::Matcher) -> Result<(Value, Vec<u8>), String> {
+fn execute(r: &Value, data: &[u8], matcher: &mut vision::Matcher) -> Result<(Value, Vec<u8>), String> {
     match r["command"].as_str().unwrap_or("") {
         "ping" => Ok((json!({"ok":true,"protocol":1,"features":["task_worker","sougenbi","goryou_realm","moon_sea","orochi","dungeons","farming","exploration","realm_raid","scrolls","guild","activities","config_file","shared_frame","desktop_input"]}), vec![])),
         "config_read" | "config_write" => config_file::execute(r, data),
-        "ctc_decode" => Ok((json!({"ok":true,"results":ctc::decode(r,data)?}),vec![])),
-        "ocr_filter_boxes" => {
-            let boxes=preprocess::filter_boxes(data,number(r,"width")?,number(r,"height")?)?;
-            Ok((json!({"ok":true,"count":boxes.len()/8}),boxes.iter().flat_map(|v|v.to_le_bytes()).collect()))
-        }
-        "ocr_normalize" => {
-            let (w,h,pw)=(number(r,"width")?,number(r,"height")?,number(r,"padded_width")?);
-            let frame=vision::Frame::new(data,w,h,3)?;
-            let values=preprocess::normalize(frame,pw,r["kind"].as_str().unwrap_or(""))?;
-            Ok((json!({"ok":true,"shape":[3,h,pw]}),values.iter().flat_map(|v|v.to_le_bytes()).collect()))
-        }
-        "ocr_image_infer" => {
-            let model=r["model"].as_str().ok_or("missing OCR model path")?;
-            let kind=r["kind"].as_str().ok_or("missing OCR normalization kind")?;
-            let widths=r["widths"].as_array().filter(|v|!v.is_empty()).ok_or("missing OCR image widths")?;
-            let (h,pw)=(number(r,"height")?,number(r,"padded_width")?);
-            let count=widths.len().checked_mul(3).and_then(|n|n.checked_mul(h)).and_then(|n|n.checked_mul(pw))
-                .filter(|n|*n>0 && *n<=16_777_216).ok_or("invalid OCR image batch size")?;
-            let mut tensor=Vec::with_capacity(count);
-            let mut offset=0_usize;
-            for width in widths {
-                let w=width.as_u64().and_then(|v|usize::try_from(v).ok()).ok_or("invalid OCR image width")?;
-                let end=image_len(w,h)?.checked_add(offset).filter(|end|*end<=data.len()).ok_or("OCR image batch payload mismatch")?;
-                tensor.extend(preprocess::normalize(vision::Frame::new(&data[offset..end],w,h,3)?,pw,kind)?);
-                offset=end;
-            }
-            if offset!=data.len() {return Err("OCR image batch payload mismatch".into());}
-            let (shape,bytes)=ocr.infer_values(model,vec![widths.len(),3,h,pw],&tensor)?;
-            Ok((json!({"ok":true,"shape":shape}),bytes))
-        }
         "match_map" => {
             let (w,h,tw,th,c)=(number(r,"width")?,number(r,"height")?,number(r,"template_width")?,number(r,"template_height")?,number(r,"channels")?);
             let n=w.checked_mul(h).and_then(|n|n.checked_mul(c)).ok_or("invalid source dimensions")?;
@@ -118,14 +84,6 @@ fn execute(r: &Value, data: &[u8], ocr: &mut ocr::OcrEngine, matcher: &mut visio
         "desktop_input" => {
             desktop_input(r)?;
             Ok((json!({"ok":true}),vec![]))
-        }
-        "ocr_infer" => {
-            let model = r["model"].as_str().ok_or("missing OCR model path")?;
-            let shape = r["shape"].as_array().ok_or("missing OCR tensor shape")?.iter()
-                .map(|v|v.as_u64().and_then(|v|usize::try_from(v).ok()).ok_or("invalid OCR tensor dimension"))
-                .collect::<Result<Vec<_>,_>>()?;
-            let (shape,bytes)=ocr.infer(model,shape,data)?;
-            Ok((json!({"ok":true,"shape":shape}),bytes))
         }
         "match" => {
             let (w,h,tw,th) = (number(r,"width")?,number(r,"height")?,number(r,"template_width")?,number(r,"template_height")?);
@@ -363,7 +321,7 @@ mod tests {
     fn invalid_frames_and_flat_templates_fail() {
         assert!(match_rgb(&[0;12],2,2,&[0;3],1,1).is_err());
         assert!(match_rgb(&[0;11],2,2,&[1,2,3],1,1).is_err());
-        assert!(execute(&json!({"command":"match","width":2,"height":2,"template_width":2,"template_height":2}),&[],&mut ocr::OcrEngine::default(),&mut vision::Matcher::default()).is_err());
+        assert!(execute(&json!({"command":"match","width":2,"height":2,"template_width":2,"template_height":2}),&[],&mut vision::Matcher::default()).is_err());
     }
     #[test]
     fn invalid_handle_is_an_error() {

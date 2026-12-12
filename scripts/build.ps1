@@ -1,4 +1,4 @@
-﻿param([switch]$Release, [switch]$LocalBuild)
+﻿param([switch]$DebugBuild, [switch]$LocalBuild)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
@@ -34,17 +34,8 @@ try {
         $env:RUSTFLAGS = '-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes'
     }
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'Rust toolchain is missing. Install it on PATH or configure GANGAN_BUILD_TOOLS.' }
-    if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
-        foreach ($taskNativeCompiler in @((Join-Path $taskToolsDir 'w64devkit/bin'), 'C:/msys64/mingw64/bin', 'C:/msys64/ucrt64/bin')) {
-            if (Test-Path -LiteralPath (Join-Path $taskNativeCompiler 'gcc.exe')) {
-                $env:PATH = "$taskNativeCompiler;$env:PATH"
-                break
-            }
-        }
-    }
-    if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) { throw 'Native OCR compilation requires MinGW GCC. Install it in .build-tools/w64devkit or add gcc to PATH. End users can use precompiled updates.' }
     $buildArgs = @('build', '--locked')
-    if ($Release) { $buildArgs += '--release' }
+    if (-not $DebugBuild) { $buildArgs += '--release' }
     $taskCargoOut = Join-Path $taskLogDir 'build-cargo.stdout.log'
     $taskCargoErr = Join-Path $taskLogDir 'build-cargo.stderr.log'
     $taskCargo = Start-Process -FilePath (Get-Command cargo).Source -ArgumentList $buildArgs `
@@ -55,7 +46,7 @@ try {
     }
     $global:LASTEXITCODE = $taskCargo.ExitCode
     if ($LASTEXITCODE -ne 0) { throw 'Rust compilation failed. See runtime/build-latest.log.' }
-    $mode = if ($Release) { 'release' } else { 'debug' }
+    $mode = if ($DebugBuild) { 'debug' } else { 'release' }
     $taskTarget = if ($env:CARGO_TARGET_DIR) { Convert-BuildPath $env:CARGO_TARGET_DIR } else { Join-Path $projectRoot 'target' }
     $taskBuildDir = Join-Path $taskTarget $mode
     $taskBuiltExe = Join-Path $taskBuildDir 'GanganMouse.exe'

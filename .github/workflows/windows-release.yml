@@ -21,8 +21,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ inputs.tag }}
       RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-gnu
       PYTHONUTF8: '1'
@@ -31,26 +29,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Download and verify the runtime base
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Prepare the locked Python runtime
         shell: pwsh
         run: |
           if ($env:RELEASE_TAG -cnotmatch '^V[0-9]+(\.[0-9]+){1,2}$') { throw 'Use a version tag such as V1.2.' }
           git show-ref --verify --quiet "refs/tags/$env:RELEASE_TAG"
           if ($LASTEXITCODE -eq 0) { throw 'The version tag already exists.' }
-          $release = gh api "repos/$env:GH_REPO/releases/latest" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the previous stable release.' }
-          $assets = @($release.assets | Where-Object { $_.name -cmatch '^GanganMouse-.+-Windows-x64\.zip$' })
-          if ($assets.Count -ne 1 -or $assets[0].digest -cnotmatch '^sha256:[0-9a-f]{64}$') { throw 'Previous release lacks a verifiable runtime base.' }
-          $asset = $assets[0]
-          $base = Join-Path $env:RUNNER_TEMP 'windows-runtime'
-          New-Item -ItemType Directory -Path $base | Out-Null
-          gh release download $release.tag_name --pattern $asset.name --dir $base
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot download the runtime base.' }
-          $zip = Join-Path $base $asset.name
-          $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ("sha256:$digest" -cne $asset.digest) { throw 'Runtime base checksum mismatch.' }
-          Expand-Archive -LiteralPath $zip -DestinationPath $base
-          "RUNTIME_BASE=$(Join-Path $base 'GanganMouse')" >> $env:GITHUB_ENV
+          $base = Join-Path $env:RUNNER_TEMP 'windows-runtime/GanganMouse'
+          python scripts/prepare_runtime.py $base
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare the Python runtime.' }
+          "RUNTIME_BASE=$base" >> $env:GITHUB_ENV
       - name: Build and test Windows program
         shell: pwsh
         run: |

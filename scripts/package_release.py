@@ -10,6 +10,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = 'https://github.com/HaJi-Lan/gangan-mouse.git'
+PYTHON_RUNTIME = (3, 14)
 LEGACY_TOOLKIT_EXCLUDES = (
     'fluentui.dll', 'FramelessHelperCore.dll', 'FramelessHelperQuick.dll',
     # Only the removed AutoCheckinBigGod task needs these packages.
@@ -60,6 +61,13 @@ def stage(destination, runtime_base=None):
             raise RuntimeError('requirements-in.txt changed. Package with a toolkit prepared for this commit.')
         if not locked_requirements(destination / 'requirements.txt') <= locked_requirements(runtime_base / 'requirements.txt'):
             raise RuntimeError('New or changed packages require a toolkit prepared for this commit.')
+        runtime_python = runtime_base / 'toolkit/python.exe'
+        version = subprocess.check_output(
+            [str(runtime_python), '-c', 'import sys; print(".".join(map(str, sys.version_info[:2])))'],
+            cwd=runtime_base,
+        ).decode().strip()
+        if tuple(map(int, version.split('.'))) != PYTHON_RUNTIME:
+            raise RuntimeError(f'Toolkit Python must be {PYTHON_RUNTIME[0]}.{PYTHON_RUNTIME[1]}, found {version}.')
         copy_tree(runtime_base / 'toolkit', destination / 'toolkit', LEGACY_TOOLKIT_EXCLUDES)
     else:
         copy_tree(ROOT / 'runtime/upstream/toolkit', destination / 'toolkit', ('Git', *LEGACY_TOOLKIT_EXCLUDES))

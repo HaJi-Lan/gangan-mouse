@@ -22,9 +22,7 @@ from module.logger import logger
 def enlarge_canvas(image):
     """
     copy from https://github.com/LmeSzinc/StarRailCopilot
-    Enlarge image into a square fill with black background. In the structure of PaddleOCR,
-    image with w:h=1:1 is the best while 3:1 rectangles takes three times as long.
-    Also enlarge into the integer multiple of 32 cause PaddleOCR will downscale images to 1/32.
+    Pad the image to square dimensions and a multiple of 32 for OCR input.
     """
     height, width = image.shape[:2]
     length = int(max(width, height) // 32 * 32 + 32)
