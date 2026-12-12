@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: New version tag such as V1.2
+        description: New version tag such as V1.12
         required: true
         type: string
 
@@ -35,7 +35,7 @@ jobs:
       - name: Prepare the locked Python runtime
         shell: pwsh
         run: |
-          if ($env:RELEASE_TAG -cnotmatch '^V[0-9]+(\.[0-9]+){1,2}$') { throw 'Use a version tag such as V1.2.' }
+          if ($env:RELEASE_TAG -cnotmatch '^V[0-9]+(\.[0-9]+){1,2}$') { throw 'Use a version tag such as V1.12.' }
           git show-ref --verify --quiet "refs/tags/$env:RELEASE_TAG"
           if ($LASTEXITCODE -eq 0) { throw 'The version tag already exists.' }
           $base = Join-Path $env:RUNNER_TEMP 'windows-runtime/GanganMouse'

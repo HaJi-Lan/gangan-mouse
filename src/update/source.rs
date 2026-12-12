@@ -7,6 +7,8 @@ pub enum Branch {
 }
 
 impl Branch {
+    pub const ALL: [Self; 2] = [Self::Main, Self::Dev];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Main => "main",

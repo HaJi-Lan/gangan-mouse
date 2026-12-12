@@ -241,7 +241,7 @@ fn git_updates_untagged_commits_and_preserves_unrelated_local_edits() {
 fn checks_github_main_ignoring_previous_update_source_settings() {
     let f = Fixture::new();
     fs::write(f.layout.root.join("runtime/update-source.json"), r#"{"platform":"gitee","branch":"dev"}"#).unwrap();
-    Fixture::run(&f.layout.root, &["remote", "set-url", "origin", GITEE_REPOSITORY]);
+    Fixture::run(&f.layout.root, &["remote", "set-url", "origin", GITHUB_REPOSITORY]);
     Fixture::run(&f.layout.root, &["config", "--local", &format!("url.{}.insteadOf", f.source), GITHUB_REPOSITORY]);
     f.advance(&[("script.py", b"from main\n")]);
     let main = Fixture::run(&f.seed, &["rev-parse", "HEAD"]);
@@ -263,7 +263,6 @@ fn checks_github_main_ignoring_previous_update_source_settings() {
 fn github_fetch_tries_the_official_mirror_then_acceleration_proxies_in_order() {
     assert_eq!(fetch_repositories(GITHUB_REPOSITORY), [
         GITHUB_REPOSITORY,
-        GITEE_REPOSITORY,
         "https://gh-proxy.com/https://github.com/HaJi-Lan/gangan-mouse",
         "https://gh-proxy.org/https://github.com/HaJi-Lan/gangan-mouse",
         "https://ghfast.top/https://github.com/HaJi-Lan/gangan-mouse",

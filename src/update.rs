@@ -5,7 +5,7 @@ use std::{fs::{self, OpenOptions}, io::Write, path::Path, process::Command};
 mod source;
 mod release;
 pub(crate) use release::cleanup_finished;
-use source::{Branch, GITHUB_REPOSITORY, GITEE_REPOSITORY};
+use source::{Branch, GITHUB_REPOSITORY};
 
 pub const RELEASES_URL: &str = "https://github.com/HaJi-Lan/gangan-mouse/releases";
 type Progress<'a> = dyn FnMut(&str, Option<u8>) + 'a;
@@ -227,7 +227,7 @@ fn fetch_repositories(repository: &str) -> Vec<String> {
     }
 
     let github_url = repository.strip_suffix(".git").unwrap_or(repository);
-    let mut repositories = vec![repository.to_owned(), GITEE_REPOSITORY.to_owned()];
+    let mut repositories = vec![repository.to_owned()];
     repositories.extend(["gh-proxy.com", "gh-proxy.org", "ghfast.top"]
         .into_iter()
         .map(|host| format!("https://{host}/{github_url}")));
@@ -256,9 +256,8 @@ fn local_revision(layout: &Layout, repository: &str) -> Result<(String, String),
         return Err("安装目录不是肝肝鼠源码仓库，无法自动更新。".into());
     }
     let origin = git(layout, &["remote", "get-url", "origin"])?;
-    if !same_source(&origin, repository)
-        && ![GITHUB_REPOSITORY, GITEE_REPOSITORY].into_iter().any(|allowed| same_source(&origin, allowed)) {
-        return Err("更新来源不匹配，需要本项目的 GitHub 或 Gitee 仓库。".into());
+    if !same_source(&origin, repository) && !same_source(&origin, GITHUB_REPOSITORY) {
+        return Err("更新来源不匹配，需要本项目的 GitHub 仓库。".into());
     }
     let branch = git(layout, &["symbolic-ref", "--short", "HEAD"])?;
     if !Branch::ALL.into_iter().any(|supported| supported.name() == branch) {
