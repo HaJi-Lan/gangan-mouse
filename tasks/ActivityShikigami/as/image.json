@@ -18,22 +18,22 @@
     "description": "还未上锁图片"
   },
   {
-    "itemName": "climb_mode_pass",
-    "imageName": "as_climb_mode_pass.png",
-    "roiFront": "1090,14,21,21",
+    "itemName": "score_ticket",
+    "imageName": "as_score_ticket.png",
+    "roiFront": "1086,7,40,51",
     "roiBack": "1078,7,168,51",
     "method": "Template matching",
     "threshold": 0.8,
-    "description": "活动爬塔标志"
+    "description": "本轮积分门票灰色卷轴标志"
   },
   {
-    "itemName": "climb_mode_ap",
-    "imageName": "as_climb_mode_ap.png",
-    "roiFront": "1087,12,41,40",
-    "roiBack": "1078,7,168,51",
+    "itemName": "stamina_ticket",
+    "imageName": "as_stamina_ticket.png",
+    "roiFront": "702,13,41,40",
+    "roiBack": "690,7,175,51",
     "method": "Template matching",
     "threshold": 0.8,
-    "description": "体力爬塔标志"
+    "description": "本轮体力门票蓝色卷轴标志"
   },
   {
     "itemName": "pass_map",

@@ -54,7 +54,24 @@ class ActivityTask(NativeTask):
         op = step['op']
         module = self._native_module
         if op == 'climb_page':
-            self.goto_page(module.game.page_climb_act)
+            mode = step['mode']
+            challenge_page = (module.game.page_climb_ap_challenge if mode == 'ap'
+                              else module.game.page_climb_pass_challenge)
+            ticket_marker = self.I_STAMINA_TICKET if mode == 'ap' else self.I_SCORE_TICKET
+            self.screenshot()
+            challenge_visible = self.climb_challenge_visible()
+            ticket_marker_visible = self.appear(ticket_marker)
+            stamina_count = 0
+            if mode == 'ap' and challenge_visible and not ticket_marker_visible:
+                stamina_count = self.O_REMAIN_STAMINA_TICKET.ocr_digit(self.device.image)
+            if challenge_visible and (ticket_marker_visible or stamina_count > 0):
+                self.navigator.current_page = challenge_page
+                if ticket_marker_visible:
+                    logger.info(f'Already on the {mode} climb challenge page, skip entrance navigation')
+                else:
+                    logger.info('Stamina ticket icon missed, confirmed current challenge page by ticket-count OCR')
+            else:
+                self.goto_page(module.game.page_climb_act, accepted_pages=(challenge_page,))
         elif op == 'begin_climb':
             self.run_idx = step['index']
             self._native_climb_active = True
@@ -65,18 +82,22 @@ class ActivityTask(NativeTask):
             deadline = monotonic() + 60
             while monotonic() < deadline:
                 self.screenshot()
-                if self.ocr_appear(self.O_FIRE):
+                if self.appear(self.I_STAMINA_TICKET) and (
+                        self.appear(self.I_LOCK) or self.appear(self.I_UNLOCK)):
+                    logger.info('Stamina climb page markers detected, skip repeated challenge OCR')
+                    return True
+                if self.climb_challenge_visible():
                     logger.info('Stamina climb challenge page detected')
                     return True
                 self.appear_then_click(self.I_TO_BATTLE_MAIN, interval=1.0)
                 sleep(0.2)
             return False
         elif op == 'climb_challenge':
-            return bool(self.ocr_appear(self.O_FIRE))
+            return self.climb_challenge_visible()
         elif op == 'climb_pass_available':
-            if not self.appear(self.I_CLIMB_MODE_PASS):
+            if not self.appear(self.I_SCORE_TICKET):
                 return False
-            return self.O_REMAIN_PASS.ocr_digit(self.device.image) > 0
+            return self.O_REMAIN_SCORE_TICKET.ocr_digit(self.device.image) > 0
         elif op == 'climb_pass_advance':
             if self.appear(self.I_PASS_MAP):
                 self.click(self.C_PASS_MAP_NODE, interval=1.0)

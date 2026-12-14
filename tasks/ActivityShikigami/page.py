@@ -3,6 +3,7 @@ from tasks.GameUi.page import Page, page_main
 from tasks.GlobalGame.assets import GlobalGameAssets as gga
 from tasks.GameUi.assets import GameUiAssets as G
 from tasks.Component.RightActivity.assets import RightActivityAssets as RAA
+from tasks.GameUi.matcher import all_of, any_of
 
 # 当期爬塔体力挑战页
 page_climb_act = Page(asa.I_TO_BATTLE_MAIN)
@@ -19,3 +20,20 @@ page_main.connect(page_climb_act, [asa.I_SHI, RAA.I_TOGGLE_BUTTON], key='page_ma
 page_climb_pass = Page(asa.I_PASS_MAP)
 page_climb_act.connect(page_climb_pass, G.I_BACK_Y, key='page_climb_act->page_climb_pass')
 page_climb_pass.connect(page_climb_act, asa.I_TO_BATTLE_MAIN, key='page_climb_pass->page_climb_act')
+
+# Challenge pages are separate navigation destinations so an active challenge
+# is accepted directly instead of being routed back through the courtyard.
+page_climb_ap_challenge = Page(
+    all_of(asa.I_STAMINA_TICKET, any_of(asa.I_LOCK, asa.I_UNLOCK)),
+    key='page_climb_ap_challenge', name='page_climb_ap_challenge', priority=90,
+)
+page_climb_pass_challenge = Page(
+    all_of(asa.I_SCORE_TICKET, any_of(asa.I_LOCK, asa.I_UNLOCK)),
+    key='page_climb_pass_challenge', name='page_climb_pass_challenge', priority=90,
+)
+page_climb_ap_challenge.connect(
+    page_climb_act, G.I_BACK_Y, key='page_climb_ap_challenge->page_climb_act',
+)
+page_climb_pass_challenge.connect(
+    page_climb_pass, G.I_BACK_Y, key='page_climb_pass_challenge->page_climb_pass',
+)

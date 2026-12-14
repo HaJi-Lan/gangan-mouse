@@ -4,9 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: New version tag such as V1.12
+        description: New version tag such as V1.13 or V1.13-Pre.1
         required: true
         type: string
+      prerelease:
+        description: Publish a GitHub Pre-release from dev
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -17,11 +22,13 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/dev' && inputs.prerelease)
     runs-on: windows-latest
     timeout-minutes: 40
     env:
+      GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_PRERELEASE: ${{ inputs.prerelease }}
       RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-gnu
       PYTHONUTF8: '1'
     steps:
@@ -35,7 +42,9 @@ jobs:
       - name: Prepare the locked Python runtime
         shell: pwsh
         run: |
-          if ($env:RELEASE_TAG -cnotmatch '^V[0-9]+(\.[0-9]+){1,2}$') { throw 'Use a version tag such as V1.12.' }
+          if ($env:RELEASE_TAG -cnotmatch '^V[0-9]+(\.[0-9]+){1,2}(-Pre\.[0-9]+)?$') { throw 'Use a version tag such as V1.13 or V1.13-Pre.1.' }
+          if ($env:RELEASE_PRERELEASE -eq 'true' -and $env:GITHUB_REF -ne 'refs/heads/dev') { throw 'Pre-releases must be published from dev.' }
+          if ($env:RELEASE_PRERELEASE -ne 'true' -and $env:GITHUB_REF -ne 'refs/heads/main') { throw 'Stable releases must be published from main.' }
           git show-ref --verify --quiet "refs/tags/$env:RELEASE_TAG"
           if ($LASTEXITCODE -eq 0) { throw 'The version tag already exists.' }
           $base = Join-Path $env:RUNNER_TEMP 'windows-runtime/GanganMouse'
@@ -51,7 +60,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot locate compiler.' }
           $env:PATH = "$sysroot/lib/rustlib/x86_64-pc-windows-gnu/bin;$env:PATH"
           $env:RUSTFLAGS = '-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -LocalBuild
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -LocalBuild
           if ($LASTEXITCODE -ne 0) { throw 'Desktop compilation failed.' }
           cargo test --release --locked
           if ($LASTEXITCODE -ne 0) { throw 'Desktop regression tests failed.' }
@@ -70,8 +79,10 @@ jobs:
           $check = Start-Process -FilePath (Join-Path $stage 'GanganMouse.exe') -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw 'Packaged program runtime check failed.' }
           "BASE_ZIP=$zip" >> $env:GITHUB_ENV
-      - name: Publish the stable release
+      - name: Publish the Windows release
         shell: pwsh
         run: |
-          gh release create $env:RELEASE_TAG $env:BASE_ZIP "$env:BASE_ZIP.sha256" --target $env:GITHUB_SHA --title "肝肝鼠 $env:RELEASE_TAG" --generate-notes --latest
+          $releaseArgs = @($env:RELEASE_TAG, $env:BASE_ZIP, "$env:BASE_ZIP.sha256", '--target', $env:GITHUB_SHA, '--title', "肝肝鼠 $env:RELEASE_TAG", '--generate-notes')
+          if ($env:RELEASE_PRERELEASE -eq 'true') { $releaseArgs += '--prerelease' } else { $releaseArgs += '--latest' }
+          gh release create @releaseArgs
           if ($LASTEXITCODE -ne 0) { throw 'Cannot publish the Windows base release.' }

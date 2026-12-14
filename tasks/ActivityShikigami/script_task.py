@@ -148,11 +148,11 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
             timer.reset()
             if not self.ocr_appear(self.O_FIRE):
                 continue
-            if self.climb_type == 'pass' and not self.appear(self.I_CLIMB_MODE_PASS):
-                logger.warning('Pass climb ticket marker not detected')
+            if self.climb_type == 'pass' and not self.appear(self.I_SCORE_TICKET):
+                logger.warning('Score climb ticket marker not detected')
                 break
-            if self.climb_type == 'ap' and not self.appear(self.I_CLIMB_MODE_AP):
-                logger.warning('Stamina material marker not detected')
+            if self.climb_type == 'ap' and not self.appear(self.I_STAMINA_TICKET):
+                logger.warning('Stamina ticket marker not detected')
                 break
             if not self.check_tickets_enough():
                 logger.info(f'No resources remain for {self.climb_type} climb')
@@ -184,7 +184,7 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
             if (self.appear_then_click(self.I_UI_CONFIRM_SAMLL, interval=1) or
                     self.appear_then_click(self.I_UI_CONFIRM, interval=1) ):
                 continue
-            if self.ocr_appear_click(self.O_FIRE, interval=2):
+            if self.climb_challenge_visible() and self.click(self.O_FIRE, interval=1):
                 click_times += 1
                 logger.info(f'Try click fire, remain times[{max_times - click_times}]')
                 continue
@@ -199,7 +199,11 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         # Preserve the existing count semantics after a successful battle.
         if win:
             self.count_map[self.climb_type] += 1
-            logger.info(f'Count {self.climb_type}: {self.count_map[self.climb_type]}')
+            limit = getattr(self.conf, f'{self.climb_type}_limit', None)
+            if limit is None:
+                logger.info(f'Count {self.climb_type}: {self.count_map[self.climb_type]}')
+            else:
+                logger.info(f'Count {self.climb_type}: {self.count_map[self.climb_type]}/{limit}')
         return win
 
 
@@ -216,22 +220,24 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         :return: True 可以运行 or False
         """
         logger.hr(f'Check {self.climb_type} tickets')
-        if not self.wait_until_appear(self.O_FIRE, wait_time=3):
-            logger.warning(f'Detect fire fail, try reidentify')
-            return False
         self.screenshot()
         remain_times = 0
         if self.climb_type == 'pass':
-            if not self.appear(self.I_CLIMB_MODE_PASS):
-                logger.warning('Pass climb ticket marker not detected')
+            if not self.appear(self.I_SCORE_TICKET):
+                logger.warning('Score climb ticket marker not detected')
                 return False
-            remain_times = self.O_REMAIN_PASS.ocr_digit(self.device.image)
+            remain_times = self.O_REMAIN_SCORE_TICKET.ocr_digit(self.device.image)
         if self.climb_type == 'ap':
-            if not self.appear(self.I_CLIMB_MODE_AP):
-                logger.warning('AP climb material marker not detected')
-                return False
-            remain_times = self.O_REMAIN_AP.ocr_digit(self.device.image)
+            if not self.appear(self.I_STAMINA_TICKET):
+                logger.warning('Stamina climb ticket marker not detected, falling back to ticket-count OCR')
+            remain_times = self.O_REMAIN_STAMINA_TICKET.ocr_digit(self.device.image)
+        logger.info(f'Remaining {self.climb_type} climb tickets: {remain_times}')
         return remain_times > 0
+
+    def climb_challenge_visible(self) -> bool:
+        """Read the horizontal challenge label and tolerate surrounding OCR text."""
+        text = self.O_FIRE.ocr_single_line(self.device.image)
+        return self.O_FIRE.keyword in text
 
     def get_general_battle_conf(self) -> BattleConfig:
         return BattleConfig(

@@ -9,7 +9,7 @@ use std::{
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(super) enum Step {
-    ClimbPage,
+    ClimbPage { mode: Mode },
     BeginClimb { index: usize },
     EndClimb,
     ClimbEnter,
@@ -47,9 +47,9 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>, command: &str) ->
     }
 }
 
-#[derive(Clone, Copy, Deserialize, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Deserialize, Serialize, Eq, Hash, PartialEq)]
 #[serde(rename_all = "snake_case")]
-enum Mode {
+pub(super) enum Mode {
     Pass,
     Ap,
 }
@@ -77,8 +77,8 @@ fn climb<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
             io.log("info", "Skip climb mode because its run limit is zero")?;
             continue;
         }
-        io.log("info", "Detect climb activity entrance and enter")?;
-        step::<(), _, _>(io, Step::ClimbPage)?;
+        io.log("info", "Detect selected climb page and navigate only when needed")?;
+        step::<(), _, _>(io, Step::ClimbPage { mode: mode.mode })?;
         step::<(), _, _>(io, Step::BeginClimb { index: mode.index })?;
         io.log("info", "Detect battle entrance and enter")?;
         let result = climb_mode(io, &mode, counts.entry(mode.mode).or_default(),
@@ -96,19 +96,17 @@ fn climb_mode<R: BufRead, W: Write>(
     io: &mut TaskIo<R, W>, mode: &ClimbMode, count: &mut u64, started: Instant,
     seconds: Option<f64>, random_sleep: bool,
 ) -> Result<bool> {
-    let scene = match mode.mode {
+    match mode.mode {
         Mode::Pass => {
             enter_pass(io)?;
-            "O_FIRE"
         }
         Mode::Ap => {
             if !step::<bool, _, _>(io, Step::ClimbEnter)? {
                 io.log("warning", "Could not detect the stamina climb challenge page")?;
                 return Ok(false);
             }
-            "O_FIRE"
         }
-    };
+    }
     let mut last_ocr = Instant::now();
     loop {
         io.screenshot()?;
@@ -116,6 +114,7 @@ fn climb_mode<R: BufRead, W: Write>(
             return Ok(true);
         }
         if mode.limit.is_some_and(|limit| *count >= limit) {
+            io.log("info", "Configured climb run limit reached")?;
             break;
         }
         if io.appear_click("I_UI_CONFIRM", Some(0.5))?
@@ -129,15 +128,13 @@ fn climb_mode<R: BufRead, W: Write>(
             io.log("info", "No pass climb tickets remain")?;
             break;
         }
-        if last_ocr.elapsed() < Duration::from_secs(1) {
+        if last_ocr.elapsed() < Duration::from_millis(300) {
             continue;
         }
         last_ocr = Instant::now();
         if !step::<bool, _, _>(io, Step::ClimbChallenge)? {
             if mode.mode == Mode::Pass {
                 step::<(), _, _>(io, Step::ClimbPassAdvance)?;
-            } else {
-                io.appear_click(scene, Some(4.0))?;
             }
             continue;
         }

@@ -9,21 +9,21 @@
     "description": "挑战按钮文字"
   },
   {
-    "itemName": "remain_ap",
-    "roiFront": "1158,18,75,31",
-    "roiBack": "1151,11,83,44",
-    "mode": "Digit",
-    "method": "Default",
-    "keyword": "",
-    "description": "体力素材数量"
-  },
-  {
-    "itemName": "remain_pass",
+    "itemName": "remain_score_ticket",
     "roiFront": "1180,18,48,31",
     "roiBack": "1174,11,62,44",
     "mode": "Digit",
     "method": "Default",
     "keyword": "",
-    "description": "门票素材数量"
+    "description": "本轮积分门票数量"
+  },
+  {
+    "itemName": "remain_stamina_ticket",
+    "roiFront": "782,19,73,32",
+    "roiBack": "777,12,83,45",
+    "mode": "Digit",
+    "method": "Default",
+    "keyword": "",
+    "description": "本轮体力门票数量"
   }
 ]

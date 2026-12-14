@@ -30,10 +30,10 @@ class ActivityShikigamiAssets:
 	I_LOCK = RuleImage(roi_front=(795,656,28,25), roi_back=(739,541,363,174), threshold=0.5, method="Multi-scale template matching", file="./tasks/ActivityShikigami/as/as_lock.png")
 	# 还未上锁图片
 	I_UNLOCK = RuleImage(roi_front=(795,656,28,25), roi_back=(739,541,363,174), threshold=0.5, method="Template matching", file="./tasks/ActivityShikigami/as/as_unlock.png")
-	# 活动爬塔标志
-	I_CLIMB_MODE_PASS = RuleImage(roi_front=(1090,14,21,21), roi_back=(1078,7,168,51), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/as_climb_mode_pass.png")
-	# 体力爬塔标志
-	I_CLIMB_MODE_AP = RuleImage(roi_front=(1087,12,41,40), roi_back=(1078,7,168,51), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/as_climb_mode_ap.png")
+	# Current score ticket icon
+	I_SCORE_TICKET = RuleImage(roi_front=(1086,7,40,51), roi_back=(1078,7,168,51), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/as_score_ticket.png")
+	# Current stamina ticket icon
+	I_STAMINA_TICKET = RuleImage(roi_front=(702,13,41,40), roi_back=(690,7,175,51), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/as_stamina_ticket.png")
 	# 牌中幻境地图标题
 	I_PASS_MAP = RuleImage(roi_front=(35,117,234,30), roi_back=(22,106,260,55), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/as_pass_map.png")
 	# Image Rule Assets
@@ -46,7 +46,7 @@ class ActivityShikigamiAssets:
 	# Ocr Rule Assets
 	# 挑战
 	O_FIRE = RuleOcr(roi=(1135,599,85,49), area=(1123,570,106,100), mode="Single", method="Default", keyword="挑战", name="fire")
-	# Stamina material count
-	O_REMAIN_AP = RuleOcr(roi=(1158,18,75,31), area=(1151,11,83,44), mode="Digit", method="Default", keyword="", name="remain_ap")
-	# Remaining pass count
-	O_REMAIN_PASS = RuleOcr(roi=(1180,18,48,31), area=(1174,11,62,44), mode="Digit", method="Default", keyword="", name="remain_pass")
+	# Remaining stamina climb tickets
+	O_REMAIN_STAMINA_TICKET = RuleOcr(roi=(782,19,73,32), area=(777,12,83,45), mode="Digit", method="Default", keyword="", name="remain_stamina_ticket")
+	# Remaining score climb tickets
+	O_REMAIN_SCORE_TICKET = RuleOcr(roi=(1180,18,48,31), area=(1174,11,62,44), mode="Digit", method="Default", keyword="", name="remain_score_ticket")

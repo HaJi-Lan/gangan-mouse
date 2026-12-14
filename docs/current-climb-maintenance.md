@@ -4,7 +4,7 @@
 
 ## 当前功能范围
 
-当前运行流程只执行门票爬塔和体力爬塔。两种类型分别由 `enable_pass` 与 `enable_ap` 控制。只打开一种时只运行该种，同时打开时由 `run_order` 决定先后。
+当前运行流程只执行门票爬塔和体力爬塔。两种类型分别由 `enable_pass` 与 `enable_ap` 控制。只打开一种时只运行该种，同时打开时由 `run_order` 决定先后。开始每种模式前先判断当前是否已经在该模式的挑战页。已在挑战页时直接挑战，位于活动页时直接打开对应挑战入口，只有处于其他页面时才导航回活动入口。
 
 
 ## 执行入口与分工
@@ -22,7 +22,7 @@
 
 ## 当前运行流程
 
-1. Python bridge 根据 `general_climb.run_sequence_v` 生成启用类型，并将类型索引和次数上限传给 Rust。
+1. Python bridge 根据 `general_climb.run_sequence_v` 生成启用类型，并将类型索引和次数上限传给 Rust。页面导航接受当前模式的挑战页作为有效目标，避免从挑战页回退庭院。
 2. Rust 按配置顺序运行每个类型。每种开始前导航至当期爬塔活动页，并设置当前模式索引。
 3. 门票模式点击黄色返回按钮进入牌中幻境地图。若当前没有挑战按钮，循环会检查门票数量，并在地图页点击探索区域推进流程。
 4. 体力模式点击体力爬塔入口。bridge 最多等待 60 秒，以“挑战”OCR 识别挑战页，同时按 1 秒间隔尝试点击入口。超时会记录警告并结束当前类型。
@@ -35,8 +35,8 @@
 
 | 模式 | 页面识别 | 可挑战条件 | 素材数量 |
 | --- | --- | --- | --- |
-| 门票 `pass` | `O_FIRE` 识别挑战文字，`I_CLIMB_MODE_PASS` 识别门票模式 | 门票模式标志存在，`O_REMAIN_PASS` 大于 0 | `O_REMAIN_PASS` |
-| 体力 `ap` | `O_FIRE` 识别挑战文字，`I_CLIMB_MODE_AP` 识别体力模式 | 体力模式标志存在，`O_REMAIN_AP` 大于 0 | `O_REMAIN_AP` |
+| `积分门票` (`pass`) | `O_FIRE` 识别挑战文字，`I_SCORE_TICKET` 识别灰色卷轴 | 标志存在，`O_REMAIN_SCORE_TICKET` 大于 0 | `O_REMAIN_SCORE_TICKET` |
+| `体力门票` (`ap`) | `O_FIRE` 识别挑战文字，`I_STAMINA_TICKET` 识别顶部左侧蓝色卷轴 | `O_REMAIN_STAMINA_TICKET` 大于 0；图标匹配失败时仍读取数量 OCR | `O_REMAIN_STAMINA_TICKET`，读取蓝色卷轴右侧数量 |
 
 两个模式共享挑战文字 OCR、防检测开关和战斗循环。素材模式标志和右上角数量 OCR 用于确认当前资源类型和剩余数量。
 
@@ -47,7 +47,7 @@
 | 目录或文件 | 内容与用途 |
 | --- | --- |
 | [`tasks/ActivityShikigami/as/`](../tasks/ActivityShikigami/as/) | 当期活动入口、体力挑战入口、模式标志、队伍锁定图标和门票地图标题模板。PNG 是模板图，`image.json` 保存模板名、搜索区域、匹配方式与阈值，`pages.json` 描述入口页导航素材，`click.json` 保存区域点击规则。 |
-| [`tasks/ActivityShikigami/fire/`](../tasks/ActivityShikigami/fire/) | 挑战页 OCR 和资源数量 OCR。`ocr.json` 保存“挑战”、体力数量和门票数量的 OCR 区域及规则。目前该目录的 `image.json` 和 `click.json` 为空。 |
+| [`tasks/ActivityShikigami/fire/`](../tasks/ActivityShikigami/fire/) | 挑战页 OCR 和资源数量 OCR。`ocr.json` 保存“挑战”、体力门票和积分门票数量的 OCR 区域及规则。目前该目录的 `image.json` 和 `click.json` 为空。 |
 | [`tasks/ActivityShikigami/assets.py`](../tasks/ActivityShikigami/assets.py) | Python 运行时使用的规则对象，包括模板路径、ROI、OCR 关键词和点击区域。文件头标明由素材抽取工具生成，调整 JSON 或模板后要重新生成并检查对应规则。 |
 | `tasks/GlobalGame/`、`tasks/GameUi/` 与 `tasks/Component/` | 通用确认、返回、奖励、忽略提示、活动导航和战斗素材。优先复用这些已有规则，活动目录只保留本期专属素材。 |
 
@@ -57,13 +57,14 @@
 | --- | --- | --- |
 | `I_SHI` | `as/as_shi.png` | 从庭院进入活动。 |
 | `I_TO_BATTLE_MAIN` | `as/as_to_battle_main.png` | 活动页内的体力爬塔挑战入口，也作为返回活动主页面的识别标志。 |
-| `I_CLIMB_MODE_PASS` | `as/as_climb_mode_pass.png` | 确认挑战页为门票模式。 |
-| `I_CLIMB_MODE_AP` | `as/as_climb_mode_ap.png` | 确认挑战页为体力模式。橙色道具标志对应体力素材。 |
+| `I_SCORE_TICKET` | `as/as_score_ticket.png` | 识别本轮积分门票的灰色卷轴图标。 |
+| `I_STAMINA_TICKET` | `as/as_stamina_ticket.png` | 识别顶部左侧本轮体力门票的蓝色卷轴图标，搜索区域位于 x=690 至 865。 |
 | `I_PASS_MAP` | `as/as_pass_map.png` | 确认已进入门票地图。 |
 | `I_LOCK`、`I_UNLOCK` | `as/as_lock.png`、`as/as_unlock.png` | 根据该模式的预设阵容配置调整挑战页队伍锁定状态。 |
 | `C_PASS_MAP_NODE` | `assets.py` 中的区域规则 | 在门票地图探索区域点击以推进至挑战。它是大区域点击规则，不是某一个固定节点模板。 |
 | `O_FIRE` | `fire/ocr.json` | 识别并点击挑战文字，也用于判断挑战页是否已显示。当前流程不使用单独的挑战按钮图像模板。 |
-| `O_REMAIN_AP`、`O_REMAIN_PASS` | `fire/ocr.json` | 读取体力素材数和门票数。蓝色票卷对应体力门票素材。 |
+| `O_REMAIN_STAMINA_TICKET` | `fire/ocr.json` | 读取顶部左侧蓝色卷轴右侧的体力门票数量。 |
+| `O_REMAIN_SCORE_TICKET` | `fire/ocr.json` | 读取灰色卷轴右侧的积分门票数量。 |
 
 `ROI` 坐标按照当前游戏窗口素材配置，修改截屏分辨率、窗口缩放或界面布局后，需要重新标定前景区域和搜索区域。模板的前景区域用于从截图裁出模板，搜索区域限制运行时匹配范围。
 
