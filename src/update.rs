@@ -255,7 +255,7 @@ fn local_revision(layout: &Layout, repository: &str) -> Result<(String, String),
     if Path::new(&top).canonicalize().map_err(|e| e.to_string())? != layout.root.canonicalize().map_err(|e| e.to_string())? {
         return Err("安装目录不是肝肝鼠源码仓库，无法自动更新。".into());
     }
-    let origin = git(layout, &["remote", "get-url", "origin"])?;
+    let origin = git(layout, &["config", "--get", "remote.origin.url"])?;
     if !same_source(&origin, repository) && !same_source(&origin, GITHUB_REPOSITORY) {
         return Err("更新来源不匹配，需要本项目的 GitHub 仓库。".into());
     }
