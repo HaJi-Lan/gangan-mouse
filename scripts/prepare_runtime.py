@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import sys
 
+from package_release import PYTHON_INSTALL_EXCLUDES, copy_tree
+
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON_RUNTIME = (3, 14)
@@ -15,7 +17,7 @@ def run(command, **kwargs):
     subprocess.run(command, check=True, **kwargs)
 
 
-def prepare(destination):
+def prepare(destination, git_root=None):
     if sys.platform != 'win32':
         raise RuntimeError('The portable toolkit can only be prepared on Windows.')
     if sys.version_info[:2] != PYTHON_RUNTIME:
@@ -25,16 +27,13 @@ def prepare(destination):
 
     python_root = Path(sys.base_prefix).resolve()
     toolkit = destination / 'toolkit'
-    shutil.copytree(
-        python_root,
-        toolkit,
-        ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo'),
-    )
+    copy_tree(python_root, toolkit, PYTHON_INSTALL_EXCLUDES)
 
-    git_executable = shutil.which('git.exe') or shutil.which('git')
-    if not git_executable:
-        raise RuntimeError('Git for Windows is required on PATH.')
-    git_root = Path(git_executable).resolve().parent.parent
+    if git_root is None:
+        git_executable = shutil.which('git.exe') or shutil.which('git')
+        if not git_executable:
+            raise RuntimeError('Git for Windows is required on PATH.')
+        git_root = Path(git_executable).resolve().parent.parent
     if not (git_root / 'cmd/git.exe').is_file():
         raise RuntimeError(f'Incomplete Git for Windows installation: {git_root}')
     shutil.copytree(git_root, toolkit / 'Git')
@@ -76,4 +75,6 @@ def prepare(destination):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
-    prepare(parser.parse_args().destination.resolve())
+    parser.add_argument('--git-root', type=Path, help='Extracted Git for Windows or MinGit directory')
+    args = parser.parse_args()
+    prepare(args.destination.resolve(), args.git_root)

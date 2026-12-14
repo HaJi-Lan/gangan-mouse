@@ -21,6 +21,15 @@ LEGACY_TOOLKIT_EXCLUDES = (
     'Lib/site-packages/wcwidth', 'Lib/site-packages/wcwidth-*.dist-info',
     'Scripts/frida.exe', 'Scripts/frida-*.exe',
 )
+PYTHON_INSTALL_EXCLUDES = (
+    # The release runtime does not compile Python extensions or use the GUI toolkit.
+    'Doc', 'Include', 'include', 'libs', 'tcl', 'Tools',
+    'python-3.*-amd64.exe', 'python-3.*-amd64.exe.*',
+    'DLLs/_tkinter.pyd', 'DLLs/tcl*.dll', 'DLLs/tk*.dll',
+    'Lib/ensurepip', 'Lib/idlelib', 'Lib/test', 'Lib/tkinter',
+    'Lib/turtledemo', 'Lib/venv',
+    'Lib/site-packages/PyWin32.chm',
+)
 
 
 def git(*args, cwd=ROOT):
@@ -68,7 +77,10 @@ def stage(destination, runtime_base=None):
         ).decode().strip()
         if tuple(map(int, version.split('.'))) != PYTHON_RUNTIME:
             raise RuntimeError(f'Toolkit Python must be {PYTHON_RUNTIME[0]}.{PYTHON_RUNTIME[1]}, found {version}.')
-        copy_tree(runtime_base / 'toolkit', destination / 'toolkit', LEGACY_TOOLKIT_EXCLUDES)
+        copy_tree(
+            runtime_base / 'toolkit', destination / 'toolkit',
+            LEGACY_TOOLKIT_EXCLUDES + PYTHON_INSTALL_EXCLUDES,
+        )
     else:
         copy_tree(ROOT / 'runtime/upstream/toolkit', destination / 'toolkit', ('Git', *LEGACY_TOOLKIT_EXCLUDES))
         git_runtime = Path(shutil.which('git')).resolve().parents[1]

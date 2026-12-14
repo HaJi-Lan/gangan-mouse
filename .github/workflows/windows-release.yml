@@ -48,7 +48,12 @@ jobs:
           git show-ref --verify --quiet "refs/tags/$env:RELEASE_TAG"
           if ($LASTEXITCODE -eq 0) { throw 'The version tag already exists.' }
           $base = Join-Path $env:RUNNER_TEMP 'windows-runtime/GanganMouse'
-          python scripts/prepare_runtime.py $base
+          $gitZip = Join-Path $env:RUNNER_TEMP 'MinGit-2.56.1.2-64-bit.zip'
+          $gitRoot = Join-Path $env:RUNNER_TEMP 'mingit'
+          Invoke-WebRequest -Uri 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip' -OutFile $gitZip
+          if ((Get-FileHash -LiteralPath $gitZip).Hash -ne 'e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28') { throw 'MinGit checksum mismatch.' }
+          Expand-Archive -LiteralPath $gitZip -DestinationPath $gitRoot
+          python scripts/prepare_runtime.py $base --git-root $gitRoot
           if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare the Python runtime.' }
           "RUNTIME_BASE=$base" >> $env:GITHUB_ENV
       - name: Build and test Windows program
@@ -73,6 +78,8 @@ jobs:
           $zip = Join-Path $env:RUNNER_TEMP "GanganMouse-$env:RELEASE_TAG-Windows-x64.zip"
           python scripts/package_release.py stage --stage $stage --runtime-base $env:RUNTIME_BASE
           if ($LASTEXITCODE -ne 0) { throw 'Release staging failed.' }
+          & (Join-Path $stage 'toolkit/Git/cmd/git.exe') -C $stage status --porcelain
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled Git could not open the staged repository.' }
           python scripts/package_release.py zip --stage $stage --output $zip
           if ($LASTEXITCODE -ne 0) { throw 'ZIP verification failed.' }
           $env:OAS_DESKTOP_ROOT = $stage

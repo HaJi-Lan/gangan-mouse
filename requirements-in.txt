@@ -31,7 +31,6 @@ rich==15.0.0
 pyyaml==6.0.4
 tqdm==4.70.1
 inflection==0.6.1
-sympy==1.14.0
 
 oashya
 
