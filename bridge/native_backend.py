@@ -100,7 +100,15 @@ class NativeClient:
                 raise received
             response, data = received
             if not response['ok']:
-                raise RuntimeError(response['error'])
+                error = response['error']
+                if command in ('desktop_press', 'desktop_input') and 'Windows error 5:' in error:
+                    from module.exception import RequestHumanTakeover
+                    raise RequestHumanTakeover(
+                        'Windows blocked mouse input to the selected desktop client. '
+                        'Run GanganMouse and the selected client at the same permission level. '
+                        'If the client runs as administrator, run GanganMouse as administrator too.'
+                    ) from RuntimeError(error)
+                raise RuntimeError(error)
             return response, data
 
     def close(self):

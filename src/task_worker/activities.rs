@@ -12,7 +12,10 @@ pub(super) enum Step {
     ClimbPage,
     BeginClimb { index: usize },
     EndClimb,
-    ClimbRecords,
+    ClimbEnter,
+    ClimbChallenge,
+    ClimbPassAvailable,
+    ClimbPassAdvance,
     Reward,
     ClimbTickets,
     ClimbPause,
@@ -49,15 +52,13 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>, command: &str) ->
 enum Mode {
     Pass,
     Ap,
-    Boss,
-    Ap100,
 }
 
 #[derive(Deserialize)]
 struct ClimbMode {
+    index: usize,
     mode: Mode,
     limit: Option<u64>,
-    preset: bool,
 }
 
 #[derive(Deserialize)]
@@ -71,17 +72,21 @@ fn climb<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     let settings: ClimbSettings = io.call(Action::Settings)?;
     let started = Instant::now();
     let mut counts = HashMap::new();
-    for (index, mode) in settings.modes.into_iter().enumerate() {
+    for mode in settings.modes {
+        if mode.limit == Some(0) {
+            io.log("info", "Skip climb mode because its run limit is zero")?;
+            continue;
+        }
+        io.log("info", "Detect climb activity entrance and enter")?;
         step::<(), _, _>(io, Step::ClimbPage)?;
-        step::<(), _, _>(io, Step::BeginClimb { index })?;
-        let timed_out = climb_mode(io, &mode, counts.entry(mode.mode).or_default(),
+        step::<(), _, _>(io, Step::BeginClimb { index: mode.index })?;
+        io.log("info", "Detect battle entrance and enter")?;
+        let result = climb_mode(io, &mode, counts.entry(mode.mode).or_default(),
             started, settings.remaining_seconds, settings.random_sleep);
         let cleanup = step::<(), _, _>(io, Step::EndClimb);
-        if timed_out? {
-            cleanup?;
-            break;
-        }
+        let timed_out = result?;
         cleanup?;
+        if timed_out { break; }
     }
     io.call::<()>(Action::Goto { page: "main" })?;
     io.call(Action::SetSchedule { success: true, finish: None })
@@ -92,24 +97,18 @@ fn climb_mode<R: BufRead, W: Write>(
     seconds: Option<f64>, random_sleep: bool,
 ) -> Result<bool> {
     let scene = match mode.mode {
-        Mode::Ap100 => return Ok(false),
         Mode::Pass => {
             enter_pass(io)?;
-            "I_CHECK_BATTLE_MAIN"
+            "O_FIRE"
         }
         Mode::Ap => {
-            io.call::<()>(Action::UiClicks { rule: "I_TO_BATTLE_MAIN", stop: "I_CHECK_BATTLE_MAIN", interval: 1.0 })?;
-            "I_CHECK_BATTLE_MAIN"
-        }
-        Mode::Boss => {
-            io.call::<()>(Action::UiClicks { rule: "I_TO_BATTLE_BOSS", stop: "I_CHECK_BATTLE_BOSS", interval: 1.0 })?;
-            "I_CHECK_BATTLE_BOSS"
+            if !step::<bool, _, _>(io, Step::ClimbEnter)? {
+                io.log("warning", "Could not detect the stamina climb challenge page")?;
+                return Ok(false);
+            }
+            "O_FIRE"
         }
     };
-    if mode.mode != Mode::Boss {
-        step::<(), _, _>(io, Step::ClimbRecords)?;
-    }
-
     let mut last_ocr = Instant::now();
     loop {
         io.screenshot()?;
@@ -119,32 +118,35 @@ fn climb_mode<R: BufRead, W: Write>(
         if mode.limit.is_some_and(|limit| *count >= limit) {
             break;
         }
-        if mode.mode == Mode::Pass
-            && (io.appear_click("I_UI_CONFIRM", Some(0.5))?
-                || io.appear_click("I_UI_CONFIRM_SAMLL", Some(0.5))?
-                || step::<bool, _, _>(io, Step::Reward)?)
+        if io.appear_click("I_UI_CONFIRM", Some(0.5))?
+            || io.appear_click("I_UI_CONFIRM_SAMLL", Some(0.5))?
+            || io.appear_click("I_G_IGNORE", Some(0.5))?
+            || step::<bool, _, _>(io, Step::Reward)?
         {
             continue;
         }
-        if mode.mode != Mode::Boss && last_ocr.elapsed() < Duration::from_secs(1) {
+        if mode.mode == Mode::Pass && !step::<bool, _, _>(io, Step::ClimbPassAvailable)? {
+            io.log("info", "No pass climb tickets remain")?;
+            break;
+        }
+        if last_ocr.elapsed() < Duration::from_secs(1) {
             continue;
         }
         last_ocr = Instant::now();
-        if !io.appear("O_FIRE")? {
-            if mode.mode != Mode::Pass {
+        if !step::<bool, _, _>(io, Step::ClimbChallenge)? {
+            if mode.mode == Mode::Pass {
+                step::<(), _, _>(io, Step::ClimbPassAdvance)?;
+            } else {
                 io.appear_click(scene, Some(4.0))?;
             }
             continue;
         }
-        if mode.mode != Mode::Boss {
-            let (click, stop) = if mode.preset { ("I_LOCK", "I_UNLOCK") } else { ("I_UNLOCK", "I_LOCK") };
-            io.ui_click(click, stop, Some(1.5))?;
-            if !step::<bool, _, _>(io, Step::ClimbTickets)? {
-                if mode.mode == Mode::Pass {
-                    return exit_climb(io, true).map(|()| false);
-                }
-                break;
+        io.ui_click("I_UNLOCK", "I_LOCK", Some(1.5))?;
+        if !step::<bool, _, _>(io, Step::ClimbTickets)? {
+            if mode.mode == Mode::Pass {
+                return exit_climb(io).map(|()| false);
             }
+            break;
         }
         if random_sleep {
             step::<(), _, _>(io, Step::ClimbPause)?;
@@ -153,23 +155,17 @@ fn climb_mode<R: BufRead, W: Write>(
             *count += 1;
         }
     }
-    exit_climb(io, false)?;
+    exit_climb(io)?;
     Ok(false)
 }
 
-fn exit_climb<R: BufRead, W: Write>(io: &mut TaskIo<R, W>, pass_exhausted: bool) -> Result {
+fn exit_climb<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
     loop {
         io.screenshot()?;
         if io.appear("I_TO_BATTLE_MAIN")? {
             return Ok(());
         }
-        if pass_exhausted && io.appear("I_CHECK_BATTLE_MAIN")?
-            && io.appear_click("I_UI_BACK_YELLOW", Some(2.5))?
-        {
-            continue;
-        }
-        let circle_interval = if pass_exhausted { 2.5 } else { 1.5 };
-        if io.appear_click("I_UI_BACK_CIRCLE", Some(circle_interval))?
+        if io.appear_click("I_UI_BACK_CIRCLE", Some(1.5))?
             || io.appear_click("I_UI_BACK_YELLOW", Some(2.5))?
         {
             continue;
@@ -179,35 +175,8 @@ fn exit_climb<R: BufRead, W: Write>(io: &mut TaskIo<R, W>, pass_exhausted: bool)
 }
 
 fn enter_pass<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
-    let mut center_clicks = 0;
-    loop {
-        io.screenshot()?;
-        if (io.appear("I_UI_BACK_RED")? && io.appear("I_PASS_4")?) || io.appear("I_CHECK_BATTLE_MAIN")? {
-            break;
-        }
-        if io.appear_click("I_UI_CONFIRM", Some(0.5))?
-            || io.appear_click("I_UI_CONFIRM_SAMLL", Some(0.5))?
-            || io.appear_click("I_TO_BATTLE_MAIN_2", Some(1.5))?
-            || !io.appear("I_PASS_3")?
-            || io.appear_click("I_PASS_1", Some(1.5))?
-            || io.appear_click("I_PASS_2", Some(1.5))?
-        {
-            continue;
-        }
-        if center_clicks < 6 && io.call::<bool>(Action::ClickChecked { rule: "native_pass_center", interval: 3.5 })? {
-            center_clicks += 1;
-        }
-    }
-    for rule in ["I_PASS_5", "I_PASS_6", "I_PASS_7", "C_FIRE_PASS_8", "I_PASS_9"].into_iter().cycle() {
-        io.screenshot()?;
-        if io.appear("I_CHECK_BATTLE_MAIN")? {
-            return Ok(());
-        }
-        if io.call::<bool>(Action::ClickChecked { rule, interval: 1.5 })? {
-            io.call::<()>(Action::Sleep { seconds: 1.0 })?;
-        }
-    }
-    unreachable!("reward targets repeat until the challenge page appears")
+    io.ui_click("I_UI_BACK_YELLOW", "I_PASS_MAP", Some(1.5))?;
+    Ok(())
 }
 
 #[derive(Deserialize)]

@@ -91,6 +91,7 @@ from module.logger import logger
 from module.base.timer import Timer
 from module.atom.click import RuleClickExclude
 from module.atom.image import RuleImage
+from module.atom.ocr import RuleOcr
 from module.base.utils import get_color, color_similar
 
 from tasks.base_task import BaseTask
@@ -165,7 +166,7 @@ class OptionSuccessDefault:
 @dataclass
 class OptionCompletionDefault:
     # 这里是为了， 确认结束战斗后退回到 “fire” 的界面
-    check_imgs: list[RuleImage] | None = None
+    check_imgs: list[RuleImage | RuleOcr] | None = None
     # 兜底：check_imgs 都检测不到时，间隔点击的排除位
     excludes: list[str] = field(default_factory=lambda:
     [

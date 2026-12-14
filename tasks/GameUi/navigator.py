@@ -21,7 +21,6 @@ from module.atom.ocr import RuleOcr
 from module.base.timer import Timer
 from module.exception import GamePageUnknownError, GameNotRunningError
 from module.logger import logger
-from tasks.ActivityShikigami.assets import ActivityShikigamiAssets
 from tasks.GameUi.action import ActionSequence, ConditionalAction
 from tasks.GameUi.assets import GameUiAssets
 from tasks.GameUi.common import infer_tasks_category_from_parts, infer_tasks_category_from_path
@@ -41,7 +40,7 @@ class GameUi(BaseTask, GameUiAssets):
     DEFAULT_UNKNOWN_CLOSERS = [
         GlobalGameAssets.I_UI_BACK_RED,
         GlobalGameAssets.I_CHAT_CLOSE_BUTTON,
-        ActivityShikigamiAssets.I_SKIP_BUTTON,
+        GlobalGameAssets.I_G_IGNORE,
         GlobalGameAssets.I_UI_CONFIRM_SAMLL,
         GlobalGameAssets.I_UI_CONFIRM,
         GameUiAssets.I_BACK_DAILY,

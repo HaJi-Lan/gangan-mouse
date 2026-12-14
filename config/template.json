@@ -390,11 +390,10 @@
     "general_climb": {
       "pass_limit": 50,
       "ap_limit": 300,
-      "boss_limit": 20,
       "enable_pass": true,
       "enable_ap": true,
-      "enable_boss": true,
-      "run_sequence": "pass,boss,ap",
+      "run_order": "pass_first",
+      "enable_anti_detect": false,
       "random_sleep": false
     },
     "switch_soul_config": {
@@ -405,25 +404,7 @@
       "enable_switch_ap": false,
       "ap_group_team": "-1,-1",
       "enable_switch_ap_by_name": false,
-      "ap_group_team_name": "",
-      "enable_switch_boss": false,
-      "boss_group_team": "-1,-1",
-      "enable_switch_boss_by_name": false,
-      "boss_group_team_name": ""
-    },
-    "general_battle": {
-      "enable_pass_preset": false,
-      "enable_pass_green": false,
-      "pass_green_mark": "green_left1",
-      "enable_pass_anti_detect": false,
-      "enable_ap_preset": false,
-      "enable_ap_green": false,
-      "ap_green_mark": "green_left1",
-      "enable_ap_anti_detect": false,
-      "enable_boss_preset": false,
-      "enable_boss_green": false,
-      "boss_green_mark": "green_left1",
-      "enable_boss_anti_detect": false
+      "ap_group_team_name": ""
     }
   },
   "meta_demon": {

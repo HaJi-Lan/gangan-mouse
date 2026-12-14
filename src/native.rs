@@ -151,6 +151,7 @@ fn check_window_owner(hwnd: usize, expected: Option<u64>) -> Result<(), String> 
 
 #[cfg(windows)]
 fn desktop_input(r: &Value) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     use std::{thread::sleep, time::Duration};
     let handle = number(r, "hwnd")?;
@@ -172,8 +173,13 @@ fn desktop_input(r: &Value) -> Result<(), String> {
     };
     let post = |msg, flag, coord| {
         check_window_owner(handle, pid)?;
-        if unsafe { PostMessageW(hwnd, msg, flag, coord) } != 0 { Ok(()) }
-        else { Err(std::io::Error::last_os_error().to_string()) }
+        if unsafe { PostMessageW(hwnd, msg, flag, coord) } != 0 {
+            Ok(())
+        } else {
+            let code = unsafe { GetLastError() };
+            let error = std::io::Error::from_raw_os_error(code as i32);
+            Err(format!("PostMessageW failed with Windows error {code}: {error}"))
+        }
     };
     let moves = r["moves"].as_array().ok_or("missing input moves")?;
     let moves = moves.iter().map(point).collect::<Result<Vec<_>,_>>()?;

@@ -798,7 +798,7 @@ impl Desktop {
                         let key = field["name"].as_str().unwrap_or("");
                         let title = self.label(key);
                         let climb_limit_field = self.task == "ActivityShikigami"
-                            && matches!(key, "pass_limit" | "ap_limit" | "boss_limit" | "ap100_limit");
+                            && matches!(key, "pass_limit" | "ap_limit");
                         let note = help::description(&self.translations, key, field["description"].as_str());
                         let id = self.key(&group, key);
                         let mut value = self.editor.value(&id).unwrap_or(&field["value"]).clone();

@@ -1,5 +1,6 @@
 """Game operations for the Rust activity workflows."""
-from datetime import datetime
+
+from time import monotonic, sleep
 
 from module.logger import logger
 from native_tasks import NativeTask
@@ -19,23 +20,19 @@ class ActivityTask(NativeTask):
         if command == 'ActivityShikigami':
             climb = self.conf.general_climb
             self.run_idx = 0
-            remaining_seconds = None
-            if climb.limit_time_enable:
-                elapsed = (datetime.now() - self.start_time).total_seconds()
-                remaining_seconds = climb.limit_time_v.total_seconds() - elapsed
             modes = []
-            for mode in climb.run_sequence_v:
+            for index, mode in enumerate(climb.run_sequence_v):
                 configured_limit = getattr(climb, f'{mode}_limit', None)
                 if configured_limit is None:
                     continue
                 modes.append(dict(
+                    index=index,
                     mode=mode,
-                    limit=max(0, configured_limit) if climb.limit_count_enable else None,
-                    preset=getattr(self.conf.general_battle, f'enable_{mode}_preset', False),
+                    limit=max(0, configured_limit),
                 ))
             return dict(
                 modes=modes,
-                remaining_seconds=remaining_seconds,
+                remaining_seconds=None,
                 random_sleep=climb.random_sleep,
             )
         if command == 'MetaDemon':
@@ -49,13 +46,6 @@ class ActivityTask(NativeTask):
         if command == 'FrogBoss':
             return self.config.model.frog_boss.frog_boss_config.strategy_frog == self._native_module.Strategy.Oas
         raise ValueError(f'Unknown activity settings: {command}')
-
-    def _native_rule(self, name):
-        if name == 'native_pass_center':
-            from module.atom.click import RuleClick
-            area = (630, 360, 10, 10)
-            return RuleClick(roi_front=area, roi_back=area, name='random_all')
-        return super()._native_rule(name)
 
     def _native_action(self, action):
         if action['op'] != 'activity':
@@ -71,8 +61,25 @@ class ActivityTask(NativeTask):
         elif op == 'end_climb':
             self._native_climb_active = False
             self.switch_next()
-        elif op == 'climb_records':
-            self.switch_soul(self.I_BATTLE_MAIN_TO_RECORDS, self.I_CHECK_BATTLE_MAIN)
+        elif op == 'climb_enter':
+            deadline = monotonic() + 60
+            while monotonic() < deadline:
+                self.screenshot()
+                if self.ocr_appear(self.O_FIRE):
+                    logger.info('Stamina climb challenge page detected')
+                    return True
+                self.appear_then_click(self.I_TO_BATTLE_MAIN, interval=1.0)
+                sleep(0.2)
+            return False
+        elif op == 'climb_challenge':
+            return bool(self.ocr_appear(self.O_FIRE))
+        elif op == 'climb_pass_available':
+            if not self.appear(self.I_CLIMB_MODE_PASS):
+                return False
+            return self.O_REMAIN_PASS.ocr_digit(self.device.image) > 0
+        elif op == 'climb_pass_advance':
+            if self.appear(self.I_PASS_MAP):
+                self.click(self.C_PASS_MAP_NODE, interval=1.0)
         elif op == 'reward':
             return bool(self.ui_reward_appear_click())
         elif op == 'climb_tickets':

@@ -524,8 +524,11 @@ try:
     task.next_run.assert_called_once_with(skip_today=False, is_dokan_activated=False)
 
     climb = model.activity_shikigami.general_climb
-    climb.run_sequence = 'ap,boss,ap100'
-    climb.ap_limit = climb.boss_limit = 0
+    climb.enable_pass = True
+    climb.enable_ap = True
+    climb.run_order = 'ap_first'
+    climb.pass_limit = 0
+    climb.ap_limit = 0
     task = task_for('ActivityShikigami')
     task.appear = lambda rule, **_: rule == task.I_TO_BATTLE_MAIN
     task.ui_clicks = Mock()

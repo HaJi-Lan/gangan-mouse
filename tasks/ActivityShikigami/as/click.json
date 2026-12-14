@@ -28,5 +28,11 @@
     "roiFront": "42,94,1207,543",
     "roiBack": "42,94,1207,543",
     "description": "description"
+  },
+  {
+    "itemName": "pass_map_node",
+    "roiFront": "100,235,1120,360",
+    "roiBack": "100,235,1120,360",
+    "description": "牌中幻境地图节点探索区域"
   }
 ]
