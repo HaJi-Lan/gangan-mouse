@@ -214,8 +214,15 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         )
         self.loadout_show((strategies, options))
         self.state_show()
-        with battle_wait_strategy(**strategies), battle_wait_options(**options):
-            win = self.battle_wait()
+        boss_battle = self.climb_type == 'boss'
+        if boss_battle:
+            self.device.start_boss_battle_timer()
+        try:
+            with battle_wait_strategy(**strategies), battle_wait_options(**options):
+                win = self.battle_wait()
+        finally:
+            if boss_battle:
+                self.device.stop_boss_battle_timer()
         # Preserve the existing count semantics after a successful battle.
         if win:
             self.count_map[self.climb_type] += 1
