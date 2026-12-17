@@ -52,6 +52,7 @@ pub(super) fn run<R: BufRead, W: Write>(io: &mut TaskIo<R, W>, command: &str) ->
 pub(super) enum Mode {
     Pass,
     Ap,
+    Boss,
 }
 
 #[derive(Deserialize)]
@@ -106,6 +107,12 @@ fn climb_mode<R: BufRead, W: Write>(
                 return Ok(false);
             }
         }
+        Mode::Boss => {
+            if !step::<bool, _, _>(io, Step::ClimbEnter)? {
+                io.log("warning", "Could not detect the boss climb challenge page")?;
+                return Ok(false);
+            }
+        }
     }
     let mut last_ocr = Instant::now();
     loop {
@@ -138,10 +145,12 @@ fn climb_mode<R: BufRead, W: Write>(
             }
             continue;
         }
-        io.ui_click("I_UNLOCK", "I_LOCK", Some(1.5))?;
+        if io.appear("I_UNLOCK")? || io.appear("I_LOCK")? {
+            io.ui_click("I_UNLOCK", "I_LOCK", Some(1.5))?;
+        }
         if !step::<bool, _, _>(io, Step::ClimbTickets)? {
             if mode.mode == Mode::Pass {
-                return exit_climb(io).map(|()| false);
+                return exit_climb(io, mode.mode).map(|()| false);
             }
             break;
         }
@@ -152,14 +161,15 @@ fn climb_mode<R: BufRead, W: Write>(
             *count += 1;
         }
     }
-    exit_climb(io)?;
+    exit_climb(io, mode.mode)?;
     Ok(false)
 }
 
-fn exit_climb<R: BufRead, W: Write>(io: &mut TaskIo<R, W>) -> Result {
+fn exit_climb<R: BufRead, W: Write>(io: &mut TaskIo<R, W>, mode: Mode) -> Result {
     loop {
         io.screenshot()?;
-        if io.appear("I_TO_BATTLE_MAIN")? {
+        if (mode == Mode::Boss && io.appear("I_BOSS_CLIMB_ENTRY")?)
+            || (mode != Mode::Boss && io.appear("I_TO_BATTLE_MAIN")?) {
             return Ok(());
         }
         if io.appear_click("I_UI_BACK_CIRCLE", Some(1.5))?

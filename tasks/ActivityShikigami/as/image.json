@@ -18,6 +18,33 @@
     "description": "还未上锁图片"
   },
   {
+    "itemName": "boss_climb_entry",
+    "imageName": "as_boss_climb_entry.png",
+    "roiFront": "964,212,84,187",
+    "roiBack": "940,202,132,207",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "当期活动页偿还之夜首领挑战入口"
+  },
+  {
+    "itemName": "boss_climb_challenge",
+    "imageName": "as_boss_climb_challenge.png",
+    "roiFront": "1102,553,117,91",
+    "roiBack": "1088,535,151,121",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "偿还之夜 Boss 挑战按钮"
+  },
+  {
+    "itemName": "boss_climb_title",
+    "imageName": "as_boss_climb_title.png",
+    "roiFront": "153,12,99,43",
+    "roiBack": "139,5,125,56",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "偿还之夜 Boss 页面标题"
+  },
+  {
     "itemName": "score_ticket",
     "imageName": "as_score_ticket.png",
     "roiFront": "1086,7,40,51",
@@ -43,5 +70,14 @@
     "method": "Template matching",
     "threshold": 0.8,
     "description": "牌中幻境地图标题"
+  },
+  {
+    "itemName": "boss_climb_result",
+    "imageName": "as_boss_climb_result.png",
+    "roiFront": "218,105,782,190",
+    "roiBack": "200,85,820,230",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "Boss victory emblem, excluding damage total"
   }
 ]

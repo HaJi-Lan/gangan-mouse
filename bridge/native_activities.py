@@ -55,23 +55,34 @@ class ActivityTask(NativeTask):
         module = self._native_module
         if op == 'climb_page':
             mode = step['mode']
-            challenge_page = (module.game.page_climb_ap_challenge if mode == 'ap'
-                              else module.game.page_climb_pass_challenge)
+            challenge_page = {
+                'ap': module.game.page_climb_ap_challenge,
+                'pass': module.game.page_climb_pass_challenge,
+                'boss': module.game.page_climb_boss_challenge,
+            }[mode]
             ticket_marker = self.I_STAMINA_TICKET if mode == 'ap' else self.I_SCORE_TICKET
             self.screenshot()
-            challenge_visible = self.climb_challenge_visible()
+            challenge_visible = (self.appear(self.I_BOSS_CLIMB_TITLE) if mode == 'boss'
+                                 else self.climb_challenge_visible())
             ticket_marker_visible = self.appear(ticket_marker)
             stamina_count = 0
-            if mode == 'ap' and challenge_visible and not ticket_marker_visible:
-                stamina_count = self.O_REMAIN_STAMINA_TICKET.ocr_digit(self.device.image)
-            if challenge_visible and (ticket_marker_visible or stamina_count > 0):
-                self.navigator.current_page = challenge_page
-                if ticket_marker_visible:
-                    logger.info(f'Already on the {mode} climb challenge page, skip entrance navigation')
+            if mode == 'boss':
+                if challenge_visible:
+                    self.navigator.current_page = challenge_page
+                    logger.info('Already on the boss climb challenge page, skip entrance navigation')
                 else:
-                    logger.info('Stamina ticket icon missed, confirmed current challenge page by ticket-count OCR')
+                    self.goto_page(module.game.page_climb_act, accepted_pages=(challenge_page,))
             else:
-                self.goto_page(module.game.page_climb_act, accepted_pages=(challenge_page,))
+                if mode == 'ap' and challenge_visible and not ticket_marker_visible:
+                    stamina_count = self.O_REMAIN_STAMINA_TICKET.ocr_digit(self.device.image)
+                if challenge_visible and (ticket_marker_visible or stamina_count > 0):
+                    self.navigator.current_page = challenge_page
+                    if ticket_marker_visible:
+                        logger.info(f'Already on the {mode} climb challenge page, skip entrance navigation')
+                    else:
+                        logger.info('Stamina ticket icon missed, confirmed current challenge page by ticket-count OCR')
+                else:
+                    self.goto_page(module.game.page_climb_act, accepted_pages=(challenge_page,))
         elif op == 'begin_climb':
             self.run_idx = step['index']
             self._native_climb_active = True
@@ -82,6 +93,14 @@ class ActivityTask(NativeTask):
             deadline = monotonic() + 60
             while monotonic() < deadline:
                 self.screenshot()
+                if self.climb_type == 'boss':
+                    if self.appear(self.I_BOSS_CLIMB_TITLE):
+                        logger.info('Boss climb challenge page detected')
+                        return True
+                    if self.appear_then_click(self.I_BOSS_CLIMB_ENTRY, interval=1.0):
+                        continue
+                    sleep(0.2)
+                    continue
                 if self.appear(self.I_STAMINA_TICKET) and (
                         self.appear(self.I_LOCK) or self.appear(self.I_UNLOCK)):
                     logger.info('Stamina climb page markers detected, skip repeated challenge OCR')
@@ -93,6 +112,8 @@ class ActivityTask(NativeTask):
                 sleep(0.2)
             return False
         elif op == 'climb_challenge':
+            if self.climb_type == 'boss':
+                return self.appear(self.I_BOSS_CLIMB_CHALLENGE)
             return self.climb_challenge_visible()
         elif op == 'climb_pass_available':
             if not self.appear(self.I_SCORE_TICKET):
@@ -102,8 +123,20 @@ class ActivityTask(NativeTask):
             if self.appear(self.I_PASS_MAP):
                 self.click(self.C_PASS_MAP_NODE, interval=1.0)
         elif op == 'reward':
+            if self.climb_type == 'boss' and self.appear(self.I_BOSS_CLIMB_RESULT):
+                logger.info('Boss climb victory result detected, continue without reading damage')
+                self.click(self.C_RANDOM_ALL, interval=0.8)
+                return True
             return bool(self.ui_reward_appear_click())
         elif op == 'climb_tickets':
+            if self.climb_type == 'boss':
+                completed, remaining, total = self.O_BOSS_DAILY_PROGRESS.ocr_digit_counter(self.device.image)
+                if total == 200 and remaining == 0:
+                    logger.info('Boss climb daily challenge limit reached (200/200)')
+                    return False
+                stamina = self.O_REMAIN_BOSS_STAMINA.ocr_digit(self.device.image)
+                logger.info(f'Remaining account stamina for boss climb: {stamina}')
+                return stamina >= 12
             return bool(self.check_tickets_enough())
         elif op == 'climb_pause':
             module.random_sleep(probability=0.2)

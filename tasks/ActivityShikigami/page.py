@@ -37,3 +37,15 @@ page_climb_ap_challenge.connect(
 page_climb_pass_challenge.connect(
     page_climb_pass, G.I_BACK_Y, key='page_climb_pass_challenge->page_climb_pass',
 )
+
+page_climb_boss_challenge = Page(
+    asa.I_BOSS_CLIMB_TITLE,
+    key='page_climb_boss_challenge', name='page_climb_boss_challenge', priority=95,
+)
+page_climb_act.connect(
+    page_climb_boss_challenge, asa.I_BOSS_CLIMB_ENTRY,
+    key='page_climb_act->page_climb_boss_challenge',
+)
+page_climb_boss_challenge.connect(
+    page_climb_act, G.I_BACK_Y, key='page_climb_boss_challenge->page_climb_act',
+)

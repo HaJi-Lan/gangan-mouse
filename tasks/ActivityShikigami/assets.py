@@ -30,6 +30,13 @@ class ActivityShikigamiAssets:
 	I_LOCK = RuleImage(roi_front=(795,656,28,25), roi_back=(739,541,363,174), threshold=0.5, method="Multi-scale template matching", file="./tasks/ActivityShikigami/as/as_lock.png")
 	# 还未上锁图片
 	I_UNLOCK = RuleImage(roi_front=(795,656,28,25), roi_back=(739,541,363,174), threshold=0.5, method="Template matching", file="./tasks/ActivityShikigami/as/as_unlock.png")
+	# Current boss climb entrance in the event hub
+	I_BOSS_CLIMB_ENTRY = RuleImage(roi_front=(964,212,84,187), roi_back=(940,202,132,207), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/as_boss_climb_entry.png")
+	# Current boss climb challenge button and page title
+	I_BOSS_CLIMB_CHALLENGE = RuleImage(roi_front=(1102,553,117,91), roi_back=(1088,535,151,121), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/as_boss_climb_challenge.png")
+	I_BOSS_CLIMB_TITLE = RuleImage(roi_front=(153,12,99,43), roi_back=(139,5,125,56), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/as_boss_climb_title.png")
+	# Boss challenge victory result page, ignoring damage digits entirely
+	I_BOSS_CLIMB_RESULT = RuleImage(roi_front=(218,105,782,190), roi_back=(200,85,820,230), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/as_boss_climb_result.png")
 	# Current score ticket icon
 	I_SCORE_TICKET = RuleImage(roi_front=(1086,7,40,51), roi_back=(1078,7,168,51), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/as_score_ticket.png")
 	# Current stamina ticket icon
@@ -50,3 +57,7 @@ class ActivityShikigamiAssets:
 	O_REMAIN_STAMINA_TICKET = RuleOcr(roi=(782,19,73,32), area=(777,12,83,45), mode="Digit", method="Default", keyword="", name="remain_stamina_ticket")
 	# Remaining score climb tickets
 	O_REMAIN_SCORE_TICKET = RuleOcr(roi=(1180,18,48,31), area=(1174,11,62,44), mode="Digit", method="Default", keyword="", name="remain_score_ticket")
+	# Current boss climb stamina balance
+	O_REMAIN_BOSS_STAMINA = RuleOcr(roi=(1160,18,74,32), area=(1155,12,82,44), mode="Digit", method="Default", keyword="", name="remain_boss_stamina")
+	# Daily boss climb attempts, read as completed/remaining/total
+	O_BOSS_DAILY_PROGRESS = RuleOcr(roi=(1120,642,126,40), area=(1110,637,145,50), mode="DigitCounter", method="Default", keyword="", name="boss_daily_progress")

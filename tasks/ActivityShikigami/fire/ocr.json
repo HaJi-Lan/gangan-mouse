@@ -25,5 +25,23 @@
     "method": "Default",
     "keyword": "",
     "description": "本轮体力门票数量"
+  },
+  {
+    "itemName": "remain_boss_stamina",
+    "roiFront": "1160,18,74,32",
+    "roiBack": "1155,12,82,44",
+    "mode": "Digit",
+    "method": "Default",
+    "keyword": "",
+    "description": "Boss 爬塔右上角橙色体力余额"
+  },
+  {
+    "itemName": "boss_daily_progress",
+    "roiFront": "1120,642,126,40",
+    "roiBack": "1110,637,145,50",
+    "mode": "DigitCounter",
+    "method": "Default",
+    "keyword": "",
+    "description": "Boss daily attempts completed and remaining"
   }
 ]

@@ -394,7 +394,9 @@
       "enable_ap": true,
       "run_order": "pass_first",
       "enable_anti_detect": false,
-      "random_sleep": false
+      "random_sleep": false,
+      "boss_limit": 50,
+      "enable_boss": false
     },
     "switch_soul_config": {
       "enable_switch_pass": false,

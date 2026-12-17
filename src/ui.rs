@@ -798,7 +798,7 @@ impl Desktop {
                         let key = field["name"].as_str().unwrap_or("");
                         let title = self.label(key);
                         let climb_limit_field = self.task == "ActivityShikigami"
-                            && matches!(key, "pass_limit" | "ap_limit");
+                            && matches!(key, "pass_limit" | "ap_limit" | "boss_limit");
                         let note = help::description(&self.translations, key, field["description"].as_str());
                         let id = self.key(&group, key);
                         let mut value = self.editor.value(&id).unwrap_or(&field["value"]).clone();
@@ -917,7 +917,7 @@ impl Desktop {
     }
     fn visible_logs(&self) -> impl Iterator<Item = &super::LogLine> {
         self.logs.iter().filter(|line| {
-            (self.show_all_logs || line.config.is_empty() || line.config == self.selected)
+            (self.show_all_logs || line.config == self.selected)
                 && (!self.errors_only || line.warning)
         })
     }

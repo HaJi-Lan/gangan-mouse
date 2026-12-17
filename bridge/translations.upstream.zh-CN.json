@@ -184,7 +184,7 @@
   "server_update_help": "如果设定不是默认的 \"09:00:00\",该任务每次执行完毕后会强制设定下次运行时间为第二天的设定值",
   "harvest_enable_help": "进入庭院后自动领取游戏内奖励。",
   "enable_mail": "邮件",
-  "enable_ap": "体力",
+  "enable_ap": "开启体力爬塔",
   "tasks_config_reset": "重置所有计划任务",
   "reset_task_datetime_enable": "重置所有任务的下一次运行时间",
   "reset_task_datetime_enable_help": "勾选立即执行，记得反选掉",
@@ -624,7 +624,6 @@
   "enable_pass_climb_help": "开启后运行门票爬塔流程。",
   "ap_limit": "体力爬塔次数",
   "ap_limit_help": "",
-  "enable_ap": "开启体力爬塔",
   "enable_ap_climb_help": "开启后运行体力爬塔流程。",
   "climb_run_order": "门票与体力爬塔顺序",
   "climb_run_order_help": "仅当门票和体力爬塔开关都开启时生效。所选类型完成后会接着运行另一种。",
@@ -930,5 +929,9 @@
   "auto_finish_exploration": "自动结束探索",
   "next_exploration_time": "下次探索时间",
   "demon_retreat_time": "首领退治时间",
-  "custom_run_time": "自定义运行时间"
+  "custom_run_time": "自定义运行时间",
+  "boss_limit": "Boss \u722c\u5854\u6b21\u6570",
+  "boss_limit_help": "\u8bbe\u7f6e\u672c\u6b21\u4efb\u52a1\u6700\u591a\u6311\u6218\u6b21\u6570\uff0c\u6bcf\u65e5\u6700\u591a\u6311\u6218 200 \u6b21\u3002",
+  "enable_boss": "\u5f00\u542f Boss \u722c\u5854",
+  "enable_boss_climb_help": "\u5f00\u542f\u540e\u8fd0\u884c Boss \u722c\u5854\u6311\u6218\u6d41\u7a0b\u3002"
 }

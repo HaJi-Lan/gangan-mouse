@@ -98,7 +98,9 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         self._count_map = {climb_type: 0 for climb_type in sequence}
         for index, climb_type in enumerate(sequence):
             self.run_idx = index
-            self.goto_page(game.page_climb_act)
+            self.screenshot()
+            if climb_type != 'boss' or not self.appear(self.I_BOSS_CLIMB_TITLE):
+                self.goto_page(game.page_climb_act)
             try:
                 getattr(self, f'_run_{climb_type}')()
             except LimitCountOut:
@@ -124,6 +126,13 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         self._run_challenge_loop()
         self._return_to_climb_main()
 
+    def _run_boss(self):
+        logger.hr('Start current boss climb')
+        if not self.appear(self.I_BOSS_CLIMB_TITLE):
+            self.ui_click(self.I_BOSS_CLIMB_ENTRY, stop=self.I_BOSS_CLIMB_TITLE, interval=1.0)
+        self._run_challenge_loop()
+        self._return_to_climb_main()
+
     def _run_challenge_loop(self):
         timer = Timer(1).start()
         while True:
@@ -146,7 +155,10 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
             if not timer.reached():
                 continue
             timer.reset()
-            if not self.ocr_appear(self.O_FIRE):
+            if self.climb_type == 'boss':
+                if not self.appear(self.I_BOSS_CLIMB_CHALLENGE):
+                    continue
+            elif not self.ocr_appear(self.O_FIRE):
                 continue
             if self.climb_type == 'pass' and not self.appear(self.I_SCORE_TICKET):
                 logger.warning('Score climb ticket marker not detected')
@@ -154,6 +166,8 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
             if self.climb_type == 'ap' and not self.appear(self.I_STAMINA_TICKET):
                 logger.warning('Stamina ticket marker not detected')
                 break
+            if self.climb_type == 'boss' and not self.appear(self.I_BOSS_CLIMB_CHALLENGE):
+                continue
             if not self.check_tickets_enough():
                 logger.info(f'No resources remain for {self.climb_type} climb')
                 break
@@ -165,7 +179,8 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
     def _return_to_climb_main(self):
         while True:
             self.screenshot()
-            if self.appear(self.I_TO_BATTLE_MAIN):
+            if ((self.climb_type == 'boss' and self.appear(self.I_BOSS_CLIMB_ENTRY))
+                    or (self.climb_type != 'boss' and self.appear(self.I_TO_BATTLE_MAIN))):
                 return
             if self.appear_then_click(self.I_UI_BACK_CIRCLE, interval=1.5):
                 continue
@@ -184,14 +199,19 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
             if (self.appear_then_click(self.I_UI_CONFIRM_SAMLL, interval=1) or
                     self.appear_then_click(self.I_UI_CONFIRM, interval=1) ):
                 continue
-            if self.climb_challenge_visible() and self.click(self.O_FIRE, interval=1):
+            challenge_button = (self.I_BOSS_CLIMB_CHALLENGE
+                                if self.climb_type == 'boss' else self.O_FIRE)
+            if self.climb_challenge_visible() and self.click(challenge_button, interval=1):
                 click_times += 1
                 logger.info(f'Try click fire, remain times[{max_times - click_times}]')
                 continue
         # 运行战斗
         strategies, options = self.loadout_from_config(self.get_general_battle_conf())
         # strategies['success'] = 'activity'
-        options['completion'].check_imgs = [self.O_FIRE]
+        options['completion'].check_imgs = (
+            [self.I_BOSS_CLIMB_CHALLENGE, self.I_BOSS_CLIMB_RESULT]
+            if self.climb_type == 'boss' else [self.O_FIRE]
+        )
         self.loadout_show((strategies, options))
         self.state_show()
         with battle_wait_strategy(**strategies), battle_wait_options(**options):
@@ -212,7 +232,8 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
         根据配置判断当前爬塔类型是否锁定阵容, 并执行锁定或解锁
         """
         logger.info(f'Lock {self.climb_type} team')
-        self.ui_click(self.I_UNLOCK, stop=self.I_LOCK, interval=1.5)
+        if self.appear(self.I_UNLOCK) or self.appear(self.I_LOCK):
+            self.ui_click(self.I_UNLOCK, stop=self.I_LOCK, interval=1.5)
 
     def check_tickets_enough(self) -> bool:
         """
@@ -231,11 +252,21 @@ class ScriptTask(StateMachine, GameUi, Battle, BaseActivity, SwitchSoul, Activit
             if not self.appear(self.I_STAMINA_TICKET):
                 logger.warning('Stamina climb ticket marker not detected, falling back to ticket-count OCR')
             remain_times = self.O_REMAIN_STAMINA_TICKET.ocr_digit(self.device.image)
+        if self.climb_type == 'boss':
+            completed, remaining, total = self.O_BOSS_DAILY_PROGRESS.ocr_digit_counter(self.device.image)
+            if total == 200 and remaining == 0:
+                logger.info('Boss climb daily challenge limit reached (200/200)')
+                return False
+            remain_times = self.O_REMAIN_BOSS_STAMINA.ocr_digit(self.device.image)
+            logger.info(f'Remaining account stamina for boss climb: {remain_times}')
+            return remain_times >= 12
         logger.info(f'Remaining {self.climb_type} climb tickets: {remain_times}')
         return remain_times > 0
 
     def climb_challenge_visible(self) -> bool:
         """Read the horizontal challenge label and tolerate surrounding OCR text."""
+        if self.climb_type == 'boss':
+            return self.appear(self.I_BOSS_CLIMB_CHALLENGE)
         text = self.O_FIRE.ocr_single_line(self.device.image)
         return self.O_FIRE.keyword in text
 

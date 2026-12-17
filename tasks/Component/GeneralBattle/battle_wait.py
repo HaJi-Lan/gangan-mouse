@@ -1176,6 +1176,16 @@ class BattleWait(BaseTask, GeneralBattleAssets):
         options: OptionSuccessDefault = pri.options
         if not isinstance(state, PerBattleSuccess) or not isinstance(options, OptionSuccessDefault):
             raise
+        boss_result = getattr(self, 'I_BOSS_CLIMB_RESULT', None)
+        if getattr(self, 'climb_type', None) == 'boss' and boss_result is not None \
+                and self.appear(boss_result):
+            logger.info('Boss climb victory result detected, ignoring damage total')
+            self.click(self.C_RANDOM_ALL, interval=0.8)
+            pub.per_battle.success = BattleResult.SUCCESS
+            return runtime.hook_enabled_update(
+                enable=('completion',),
+                disable=('success', 'failure'),
+            )
         if state.click_stage_1 is None:
             state.click_stage_1 = PerBattleSuccess.reward_exclude_click(self, pri.options.excludes_1, name='reward_exclude_click_1')
         if state.click_stage_2 is None:
