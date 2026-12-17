@@ -100,7 +100,15 @@ class NativeClient:
                 raise received
             response, data = received
             if not response['ok']:
-                raise RuntimeError(response['error'])
+                error = response['error']
+                if command in ('desktop_press', 'desktop_input') and 'Windows error 5:' in error:
+                    from module.exception import RequestHumanTakeover
+                    raise RequestHumanTakeover(
+                        'Windows blocked mouse input to the selected desktop client. '
+                        'Run GanganMouse and the selected client at the same permission level. '
+                        'If the client runs as administrator, run GanganMouse as administrator too.'
+                    ) from RuntimeError(error)
+                raise RuntimeError(error)
             return response, data
 
     def close(self):
@@ -295,7 +303,5 @@ def install_native_backend():
     Window._desktop_press = desktop_press
     Window.move_desktop_window_message = desktop_move
     Window.draw_window_message = desktop_draw
-    from native_ocr import install_native_ocr
-    install_native_ocr(client, mode)
-    logger.info(f'Rust device/vision backend active: {mode}; template maps and local OCR normalization/inference/CTC/box filtering use Rust; SIFT remains Python')
+    logger.info(f'Rust device/vision backend active: {mode}; template maps use Rust; OCR uses RapidOCR with ONNX Runtime')
     return client

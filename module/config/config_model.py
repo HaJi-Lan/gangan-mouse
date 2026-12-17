@@ -27,7 +27,6 @@ from tasks.Sougenbi.config import Sougenbi
 from tasks.FallenSun.config import FallenSun
 from tasks.EternitySea.config import EternitySea
 from tasks.SixRealms.config import SixRealms
-from tasks.SoulsTidy.config import SoulsTidy
 from tasks.OtherWorldTwilight.config import OtherWorldTwilight
 from tasks.RealmRaid.config import RealmRaid
 from tasks.AbyssShadows.config import AbyssShadows
@@ -68,7 +67,6 @@ class ConfigModel(ConfigBase):
     eternity_sea: EternitySea = Field(default_factory=EternitySea)
     six_realms: SixRealms = Field(default_factory=SixRealms)
     other_world_twilight: OtherWorldTwilight = Field(default_factory=OtherWorldTwilight)
-    souls_tidy: SoulsTidy = Field(default_factory=SoulsTidy)
 
     # 这些是活动的
     activity_shikigami: ActivityShikigami = Field(default_factory=ActivityShikigami)
@@ -270,7 +268,9 @@ class ConfigModel(ConfigBase):
                     item["description"] = value["description"]
                 item["default"] = value["default"]
                 item["value"] = jsons[key] if key in jsons else value["default"]
-                item["type"] = value["type"] if "type" in value else "enum"
+                item["type"] = value["type"] if "type" in value else next(
+                    (variant.get("type", "enum") for variant in value.get("anyOf", [])
+                     if variant.get("type") != "null"), "enum")
                 if '$ref' in value:  # list
                     enum_key = re.search(r"/([^/]+)$", value['$ref']).group(1)
                     item["enumEnum"] = definitions[enum_key]["enum"]
@@ -333,9 +333,7 @@ class ConfigModel(ConfigBase):
                 if k not in group:
                     continue
                 group_object = v[index] if group_object is None else None
-        argument_object = getattr(group_object, argument, None)
-
-        if argument_object is None:
+        if group_object is None or not hasattr(group_object, argument):
             logger.error(f'Set arg {task}.{group}.{argument}.{value} failed')
             return False
 

@@ -91,6 +91,7 @@ from module.logger import logger
 from module.base.timer import Timer
 from module.atom.click import RuleClickExclude
 from module.atom.image import RuleImage
+from module.atom.ocr import RuleOcr
 from module.base.utils import get_color, color_similar
 
 from tasks.base_task import BaseTask
@@ -165,7 +166,7 @@ class OptionSuccessDefault:
 @dataclass
 class OptionCompletionDefault:
     # 这里是为了， 确认结束战斗后退回到 “fire” 的界面
-    check_imgs: list[RuleImage] | None = None
+    check_imgs: list[RuleImage | RuleOcr] | None = None
     # 兜底：check_imgs 都检测不到时，间隔点击的排除位
     excludes: list[str] = field(default_factory=lambda:
     [
@@ -1175,6 +1176,16 @@ class BattleWait(BaseTask, GeneralBattleAssets):
         options: OptionSuccessDefault = pri.options
         if not isinstance(state, PerBattleSuccess) or not isinstance(options, OptionSuccessDefault):
             raise
+        boss_result = getattr(self, 'I_BOSS_CLIMB_RESULT', None)
+        if getattr(self, 'climb_type', None) == 'boss' and boss_result is not None \
+                and self.appear(boss_result):
+            logger.info('Boss climb victory result detected, ignoring damage total')
+            self.click(self.C_RANDOM_ALL, interval=0.8)
+            pub.per_battle.success = BattleResult.SUCCESS
+            return runtime.hook_enabled_update(
+                enable=('completion',),
+                disable=('success', 'failure'),
+            )
         if state.click_stage_1 is None:
             state.click_stage_1 = PerBattleSuccess.reward_exclude_click(self, pri.options.excludes_1, name='reward_exclude_click_1')
         if state.click_stage_2 is None:

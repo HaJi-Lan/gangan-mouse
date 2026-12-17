@@ -67,7 +67,7 @@ mod tests {
     #[test]
     fn current_scope_includes_restored_and_scroll_tasks_only_once() {
         let catalog = TaskCatalog::bundled();
-        assert_eq!(catalog.keys.len(), 26);
+        assert_eq!(catalog.keys.len(), 25);
         for task in ["Dokan", "RyouToppa", "HeroTest", "MemoryScrolls", "RealmRaid"] {
             assert!(catalog.allows(task));
             assert!(catalog.allows(&config_key(task)));

@@ -11,6 +11,10 @@ class WhenTaskQueueEmpty(str, Enum):
     GOTO_MAIN = 'goto_main'
     CLOSE_GAME = 'close_game'
 
+class LimitReachedAction(str, Enum):
+    STOP = 'stop'
+    GOTO_MAIN = 'goto_main'
+
 class ScheduleRule(str, Enum):
     FILTER = 'Filter'  # 默认的基于过滤器，（按照开发者设定的调度规则进行调度）
     FIFO = 'FIFO'  # 先来后到，（按照任务的先后顺序进行调度）
@@ -25,6 +29,8 @@ class Optimization(BaseModel):
                                           description='task_hoarding_duration_help')
     when_task_queue_empty: WhenTaskQueueEmpty = Field(default=WhenTaskQueueEmpty.GOTO_MAIN,
                                                       description='when_task_queue_empty_help')
+    limit_reached_action: LimitReachedAction = Field(default=LimitReachedAction.STOP,
+                                                    description='limit_reached_action_help')
     close_game_wait_duration: Time = Field(default=Time(minute=0),
                                           description='close_game_wait_duration_help')
     close_client_wait_duration: Time = Field(

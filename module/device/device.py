@@ -1,5 +1,5 @@
 from collections import deque
-from time import sleep
+from time import monotonic, sleep
 
 from module.base.timer import Timer
 from module.base.utils import ensure_time
@@ -12,6 +12,9 @@ from module.logger import logger
 
 
 class DeviceChecks:
+    BOSS_BATTLE_LIMIT_SECONDS = 180
+    BOSS_BATTLE_RESULT_GRACE_SECONDS = 15
+
     detect_record = set()
     click_record = deque(maxlen=15)
     stuck_timer = Timer(60, count=60).start()
@@ -42,6 +45,22 @@ class DeviceChecks:
         Raises:
             GameStuckError:
         """
+        boss_battle_started = getattr(self, '_boss_battle_started', None)
+        if boss_battle_started is not None:
+            elapsed = monotonic() - boss_battle_started
+            if elapsed < self.BOSS_BATTLE_LIMIT_SECONDS:
+                return False
+            if not getattr(self, '_boss_battle_timeout_logged', False):
+                logger.warning('Boss battle reached its 180-second time limit; waiting for the result screen')
+                self._boss_battle_timeout_logged = True
+            if elapsed < self.BOSS_BATTLE_LIMIT_SECONDS + self.BOSS_BATTLE_RESULT_GRACE_SECONDS:
+                return False
+            self.stop_boss_battle_timer()
+            logger.warning('Boss battle result was not detected within 15 seconds after the time limit')
+            if self.app_is_running():
+                raise GameStuckError('Boss battle result not detected after the 180-second time limit')
+            raise GameNotRunningError('Game died')
+
         reached = self.stuck_timer.reached()
         reached_long = self.stuck_timer_long.reached()
 
@@ -65,6 +84,17 @@ class DeviceChecks:
         self.stuck_record_clear()
         self.click_record_add(button)
         self.click_record_check()
+
+    def start_boss_battle_timer(self):
+        self._boss_battle_started = monotonic()
+        self._boss_battle_timeout_logged = False
+        self.stuck_record_clear()
+        logger.info('Started independent 180-second boss battle timer')
+
+    def stop_boss_battle_timer(self):
+        self._boss_battle_started = None
+        self._boss_battle_timeout_logged = False
+        self.stuck_record_clear()
 
     def click_record_add(self, button):
         self.click_record.append(str(button))

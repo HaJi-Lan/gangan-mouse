@@ -388,17 +388,15 @@
       "enable": false
     },
     "general_climb": {
-      "limit_time_enable": true,
-      "limit_time": "00:30:00",
-      "limit_count_enable": true,
       "pass_limit": 50,
       "ap_limit": 300,
-      "boss_limit": 20,
       "enable_pass": true,
       "enable_ap": true,
-      "enable_boss": true,
-      "run_sequence": "pass,boss,ap",
-      "random_sleep": false
+      "run_order": "pass_first",
+      "enable_anti_detect": false,
+      "random_sleep": false,
+      "boss_limit": 50,
+      "enable_boss": false
     },
     "switch_soul_config": {
       "enable_switch_pass": false,
@@ -408,25 +406,7 @@
       "enable_switch_ap": false,
       "ap_group_team": "-1,-1",
       "enable_switch_ap_by_name": false,
-      "ap_group_team_name": "",
-      "enable_switch_boss": false,
-      "boss_group_team": "-1,-1",
-      "enable_switch_boss_by_name": false,
-      "boss_group_team_name": ""
-    },
-    "general_battle": {
-      "enable_pass_preset": false,
-      "enable_pass_green": false,
-      "pass_green_mark": "green_left1",
-      "enable_pass_anti_detect": false,
-      "enable_ap_preset": false,
-      "enable_ap_green": false,
-      "ap_green_mark": "green_left1",
-      "enable_ap_anti_detect": false,
-      "enable_boss_preset": false,
-      "enable_boss_green": false,
-      "boss_green_mark": "green_left1",
-      "enable_boss_anti_detect": false
+      "ap_group_team_name": ""
     }
   },
   "meta_demon": {
@@ -471,13 +451,6 @@
       "limit_count": 30,
       "bondling_stone_enable": false,
       "bondling_stone_class": "镇墓兽"
-    },
-    "bondling_switch_soul": {
-      "auto_switch_soul": false,
-      "tomb_guard_switch": "-1,-1",
-      "snowball_switch": "-1,-1",
-      "little_kuro_switch": "-1,-1",
-      "azure_basan_switch": "-1,-1"
     },
     "invite_config": {
       "invite_number": "one",

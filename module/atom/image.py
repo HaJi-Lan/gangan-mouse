@@ -36,6 +36,7 @@ class RuleImage(RuleImageMallResourceMixin):
         self._next_image_check = 0.0
         self._kp = None  #
         self._des = None
+        self._sift_detectors = {}
         self._mask_loaded = False  # 掩码懒加载标记: False=未加载, 加载后看 _mask
         self._mask = None  # 掩码图, None 表示无掩码(回退普通匹配)
         self._mask_version = None
@@ -512,7 +513,15 @@ class RuleImage(RuleImageMallResourceMixin):
         if self.is_sift_flann:
             return self.sift_match(image, show=True)
 
-    def sift_match(self, image: np.array, show=False) -> bool:
+    def sift_match(
+        self,
+        image: np.array,
+        show=False,
+        min_good_matches: int = 10,
+        max_scene_features: int = None,
+        ratio_threshold: float = 0.6,
+        flann_checks: int = 50,
+    ) -> bool:
         """
         特征匹配，同样会修改 roi_front
         :param image: 是游戏的截图，就是转通道后的截图
@@ -520,27 +529,40 @@ class RuleImage(RuleImageMallResourceMixin):
         :return:
         """
         source = self.corp(image)
-        kp, des = self.sift.detectAndCompute(source, None)
+        if max_scene_features is None:
+            detector = self.sift
+        else:
+            detector = self._sift_detectors.get(max_scene_features)
+            if detector is None:
+                detector = cv2.SIFT_create(nfeatures=max_scene_features)
+                self._sift_detectors[max_scene_features] = detector
+        kp, des = detector.detectAndCompute(source, None)
+        template_des = self.des
+        if des is None or template_des is None:
+            return False
         # 参数1：index_params
         #    对于SIFT和SURF，可以传入参数index_params=dict(algorithm=FLANN_INDEX_KDTREE, trees=5)。
         #    对于ORB，可以传入参数index_params=dict(algorithm=FLANN_INDEX_LSH, table_number=6, key_size=12）。
         index_params = dict(algorithm=1, trees=5)
         # 参数2：search_params 指定递归遍历的次数，值越高结果越准确，但是消耗的时间也越多。
-        search_params = dict(checks=50)
+        search_params = dict(checks=flann_checks)
         # 根据设置的参数创建特征匹配器 指定匹配的算法和kd树的层数,指定返回的个数
         flann = cv2.FlannBasedMatcher(index_params, search_params)
         # 利用创建好的特征匹配器利用k近邻算法来用模板的特征描述符去匹配图像的特征描述符，k指的是返回前k个最匹配的特征区域
         # 返回的是最匹配的两个特征点的信息，返回的类型是一个列表，列表元素的类型是Dmatch数据类型，具体是什么我也不知道
         # 第一个参数是小图的des, 第二个参数是大图的des
-        matches = flann.knnMatch(self.des, des, k=2)
+        matches = flann.knnMatch(template_des, des, k=2)
 
         good = []
         result = True
-        for i, (m, n) in enumerate(matches):
+        for pair in matches:
+            if len(pair) < 2:
+                continue
+            m, n = pair
             # 设定阈值, 距离小于对方的距离的0.7倍我们认为是好的匹配点.
-            if m.distance < 0.6 * n.distance:
+            if m.distance < ratio_threshold * n.distance:
                 good.append(m)
-        if len(good) >= 10:
+        if len(good) >= min_good_matches:
             src_pts = float32([self.kp[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
             dst_pts = float32([kp[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
 
@@ -549,7 +571,8 @@ class RuleImage(RuleImageMallResourceMixin):
             # 创建一个包含模板图像四个角坐标的数组
             w, h = self.roi_front[2], self.roi_front[3]
             pts = float32([[0, 0], [0, h - 1], [w - 1, h - 1], [w - 1, 0]]).reshape(-1, 1, 2)
-            if m is None:
+            min_inliers = max(4, min_good_matches // 2)
+            if m is None or mask is None or int(mask.sum()) < min_inliers:
                 result = False
             else:
                 dst = int32(cv2.perspectiveTransform(pts, m))
@@ -569,8 +592,11 @@ class RuleImage(RuleImageMallResourceMixin):
             # 准备一个空的掩膜来绘制好的匹配
             mask_matches = [[0, 0] for i in range(len(matches))]
             # 向掩膜中添加数据
-            for i, (m, n) in enumerate(matches):
-                if m.distance < 0.6 * n.distance:  # 理论上0.7最好
+            for i, pair in enumerate(matches):
+                if len(pair) < 2:
+                    continue
+                m, n = pair
+                if m.distance < ratio_threshold * n.distance:
                     mask_matches[i] = [1, 0]
             img_matches = cv2.drawMatchesKnn(self.image, self.kp, source, kp, matches, None,
                                              matchColor=(0, 255, 0), singlePointColor=(255, 0, 0),

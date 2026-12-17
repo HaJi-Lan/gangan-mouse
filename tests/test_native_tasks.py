@@ -100,7 +100,7 @@ try:
     mode.limit_count = 3
     import cv2
     import numpy as np
-    from native_ocr import NativeTextSystem
+    from module.ocr.ppocr import TextSystem
 
     task = task_for('GoryouRealm')
     task.in_battle = False
@@ -109,11 +109,11 @@ try:
     ticket = cv2.cvtColor(cv2.imdecode(np.fromfile(fixture, dtype=np.uint8), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
     task.device.image = np.zeros((720, 1280, 3), dtype=np.uint8)
     task.device.image[4:45, 938:1038] = ticket
-    native_ocr = NativeTextSystem(client)
+    ocr = TextSystem()
 
     def read_goryou(image):
         if task.current_count == 1:
-            return native_ocr.ocr_single_line(image)
+            return ocr.ocr_single_line(image)
         return str(1438 - task.current_count), .99
 
     def start_goryou(*args, **kwargs):
@@ -524,8 +524,11 @@ try:
     task.next_run.assert_called_once_with(skip_today=False, is_dokan_activated=False)
 
     climb = model.activity_shikigami.general_climb
-    climb.run_sequence = 'ap,boss,ap100'
-    climb.ap_limit = climb.boss_limit = 0
+    climb.enable_pass = True
+    climb.enable_ap = True
+    climb.run_order = 'ap_first'
+    climb.pass_limit = 0
+    climb.ap_limit = 0
     task = task_for('ActivityShikigami')
     task.appear = lambda rule, **_: rule == task.I_TO_BATTLE_MAIN
     task.ui_clicks = Mock()

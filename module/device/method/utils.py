@@ -3,9 +3,11 @@ import re
 import socket
 import time
 
+from module.device import pkg_resources as _pkg_resources
+
 import uiautomator2 as u2
 from adbutils import AdbTimeout
-from adbutils import _AdbStreamConnection
+from adbutils import AdbConnection
 from lxml import etree
 
 from module.base.decorator import cached_property
@@ -52,7 +54,7 @@ def recv_all(stream, chunk_size=4096, recv_interval=0.000) -> bytes:
     Raises:
         AdbTimeout
     """
-    if isinstance(stream, _AdbStreamConnection):
+    if isinstance(stream, AdbConnection):
         stream = stream.conn
         stream.settimeout(10)
     else:

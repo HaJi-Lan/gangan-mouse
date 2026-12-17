@@ -165,9 +165,9 @@ assert rule.match(source)
 assert calls == [True]
 assert rule.roi_front[:2] == [11,7]
 assert abs(reference-rule.last_score) < 0.0001
-from native_ocr import NativeTextSystem
+from module.ocr.ppocr import TextSystem
 from module.ocr.models import get_ocr_model
-assert isinstance(get_ocr_model(), NativeTextSystem)
+assert isinstance(get_ocr_model(), TextSystem)
 '''
         env = dict(os.environ, GANGAN_NATIVE_EXE=os.environ['GANGAN_TEST_NATIVE'], GANGAN_NATIVE_MODE='rust')
         result = subprocess.run([sys.executable, '-c', code, str(ROOT/'bridge')],

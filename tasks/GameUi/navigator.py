@@ -21,7 +21,6 @@ from module.atom.ocr import RuleOcr
 from module.base.timer import Timer
 from module.exception import GamePageUnknownError, GameNotRunningError
 from module.logger import logger
-from tasks.ActivityShikigami.assets import ActivityShikigamiAssets
 from tasks.GameUi.action import ActionSequence, ConditionalAction
 from tasks.GameUi.assets import GameUiAssets
 from tasks.GameUi.common import infer_tasks_category_from_parts, infer_tasks_category_from_path
@@ -41,10 +40,9 @@ class GameUi(BaseTask, GameUiAssets):
     DEFAULT_UNKNOWN_CLOSERS = [
         GlobalGameAssets.I_UI_BACK_RED,
         GlobalGameAssets.I_CHAT_CLOSE_BUTTON,
-        ActivityShikigamiAssets.I_SKIP_BUTTON,
+        GlobalGameAssets.I_G_IGNORE,
         GlobalGameAssets.I_UI_CONFIRM_SAMLL,
         GlobalGameAssets.I_UI_CONFIRM,
-        ExplorationAssets.I_E_EXIT_CONFIRM,
         GameUiAssets.I_BACK_DAILY,
         GlobalGameAssets.I_UI_BACK_YELLOW,
         SixRealmsAssets.I_EXIT_SIXREALMS,
@@ -699,6 +697,12 @@ class GameUi(BaseTask, GameUiAssets):
         if self.device.is_desktop and self.device.app_lost_login():
             raise GameNotRunningError('Client dropped back to login')
 
+        if self.appear_then_click(ExplorationAssets.I_E_EXIT_CONFIRM, interval=0.8):
+            self._record_unknown_close_event("confirm_exploration_exit")
+            return True
+        if self.appear(ExplorationAssets.I_E_EXIT_CONFIRM):
+            return False
+
         logger.warning("Try switch to a supported page")
         for action in [*self.navigator.local_unknown_closers, *self.DEFAULT_UNKNOWN_CLOSERS]:
             action_name = self._action_name(action)
@@ -777,8 +781,18 @@ class GameUi(BaseTask, GameUiAssets):
             repeated_failure_count = 0
 
         while True:
-            current = self._refresh_current_page(destination, skip_first_screenshot)
+            self.maybe_screenshot(skip_first_screenshot)
             skip_first_screenshot = False
+
+            # The exploration exit dialog leaves the map tabs visible, so page
+            # detection can otherwise mistake the dialog for a navigable page.
+            if self.appear_then_click(ExplorationAssets.I_E_EXIT_CONFIRM, interval=0.8):
+                self.navigator.current_page = None
+                continue
+            if self.appear(ExplorationAssets.I_E_EXIT_CONFIRM):
+                continue
+
+            current = self._refresh_current_page(destination, skip_first_screenshot=True)
 
             if current is None:
                 if self.close_unknown_pages(skip_first_screenshot=False):

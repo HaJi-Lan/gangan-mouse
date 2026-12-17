@@ -402,9 +402,7 @@ class FarmingTask(NativeTask):
             current, _, _ = self.O_BL_CHECK_MONEY.ocr(self.device.image)
             logger.info(f'契忆数量: {current}，上限: {mode.limit_num}')
             return int(current)
-        if op == 'bondling_switch_soul':
-            self.switch_soul()
-        elif op == 'bondling_select_area':
+        if op == 'bondling_select_area':
             self.goto_ball_area(BondlingClass.get_index(mode.bondling_stone_class))
         elif op == 'bondling_set_count':
             self.current_count = 0
@@ -426,8 +424,6 @@ class FarmingTask(NativeTask):
         elif op == 'bondling_search_batch':
             from random import randint
             return bool(self.run_search(mode, limit_cnt=randint(5, 20)))
-        elif op == 'bondling_switch_capture_soul':
-            self._switch_soul_capture()
         elif op == 'bondling_capture_settings':
             self.capture_setting(mode.bondling_mode)
         elif op == 'bondling_catch':

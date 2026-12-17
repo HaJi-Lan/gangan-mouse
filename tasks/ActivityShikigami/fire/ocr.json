@@ -6,69 +6,42 @@
     "mode": "Single",
     "method": "Default",
     "keyword": "挑战",
-    "description": "挑战"
+    "description": "挑战按钮文字"
   },
   {
-    "itemName": "remain_ap",
-    "roiFront": "777,16,63,27",
-    "roiBack": "776,15,63,30",
+    "itemName": "remain_score_ticket",
+    "roiFront": "1180,18,48,31",
+    "roiBack": "1174,11,62,44",
     "mode": "Digit",
     "method": "Default",
     "keyword": "",
-    "description": "体力的数量检测"
+    "description": "本轮积分门票数量"
   },
   {
-    "itemName": "remain_pass",
-    "roiFront": "1153,24,50,29",
-    "roiBack": "1153,26,49,28",
+    "itemName": "remain_stamina_ticket",
+    "roiFront": "782,19,73,32",
+    "roiBack": "777,12,83,45",
     "mode": "Digit",
     "method": "Default",
     "keyword": "",
-    "description": "活动体力的剩余检测"
+    "description": "本轮体力门票数量"
   },
   {
-    "itemName": "remain_buy",
-    "roiFront": "808,531,39,42",
-    "roiBack": "808,531,39,42",
+    "itemName": "remain_boss_stamina",
+    "roiFront": "1160,18,74,32",
+    "roiBack": "1155,12,82,44",
+    "mode": "Digit",
+    "method": "Default",
+    "keyword": "",
+    "description": "Boss 爬塔右上角橙色体力余额"
+  },
+  {
+    "itemName": "boss_daily_progress",
+    "roiFront": "1120,642,126,40",
+    "roiBack": "1110,637,145,50",
     "mode": "DigitCounter",
     "method": "Default",
     "keyword": "",
-    "description": "还有多少次购买体力的机会"
-  },
-  {
-    "itemName": "remain_pass2",
-    "roiFront": "750,17,88,29",
-    "roiBack": "750,17,88,29",
-    "mode": "Digit",
-    "method": "Default",
-    "keyword": "",
-    "description": "活动票数（没有百分比）"
-  },
-  {
-    "itemName": "remain_boss",
-    "roiFront": "970,16,42,29",
-    "roiBack": "970,16,42,29",
-    "mode": "DigitCounter",
-    "method": "Default",
-    "keyword": "",
-    "description": "boss剩余攻击次数"
-  },
-  {
-    "itemName": "remain_ap100",
-    "roiFront": "922,21,112,39",
-    "roiBack": "913,8,131,62",
-    "mode": "Digit",
-    "method": "Default",
-    "keyword": "",
-    "description": "100体活动门票检测"
-  },
-  {
-    "itemName": "enter_ap100",
-    "roiFront": "73,98,95,32",
-    "roiBack": "5,79,256,108",
-    "mode": "Single",
-    "method": "Default",
-    "keyword": "将魂试炼",
-    "description": "进入100体活动标识"
+    "description": "Boss daily attempts completed and remaining"
   }
 ]

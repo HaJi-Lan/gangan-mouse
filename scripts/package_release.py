@@ -10,6 +10,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = 'https://github.com/HaJi-Lan/gangan-mouse.git'
+PYTHON_RUNTIME = (3, 14)
 LEGACY_TOOLKIT_EXCLUDES = (
     'fluentui.dll', 'FramelessHelperCore.dll', 'FramelessHelperQuick.dll',
     # Only the removed AutoCheckinBigGod task needs these packages.
@@ -19,6 +20,15 @@ LEGACY_TOOLKIT_EXCLUDES = (
     'Lib/site-packages/prompt_toolkit', 'Lib/site-packages/prompt_toolkit-*.dist-info',
     'Lib/site-packages/wcwidth', 'Lib/site-packages/wcwidth-*.dist-info',
     'Scripts/frida.exe', 'Scripts/frida-*.exe',
+)
+PYTHON_INSTALL_EXCLUDES = (
+    # The release runtime does not compile Python extensions or use the GUI toolkit.
+    'Doc', 'Include', 'include', 'libs', 'tcl', 'Tools',
+    'python-3.*-amd64.exe', 'python-3.*-amd64.exe.*',
+    'DLLs/_tkinter.pyd', 'DLLs/tcl*.dll', 'DLLs/tk*.dll',
+    'Lib/ensurepip', 'Lib/idlelib', 'Lib/test', 'Lib/tkinter',
+    'Lib/turtledemo', 'Lib/venv',
+    'Lib/site-packages/PyWin32.chm',
 )
 
 
@@ -60,7 +70,17 @@ def stage(destination, runtime_base=None):
             raise RuntimeError('requirements-in.txt changed. Package with a toolkit prepared for this commit.')
         if not locked_requirements(destination / 'requirements.txt') <= locked_requirements(runtime_base / 'requirements.txt'):
             raise RuntimeError('New or changed packages require a toolkit prepared for this commit.')
-        copy_tree(runtime_base / 'toolkit', destination / 'toolkit', LEGACY_TOOLKIT_EXCLUDES)
+        runtime_python = runtime_base / 'toolkit/python.exe'
+        version = subprocess.check_output(
+            [str(runtime_python), '-c', 'import sys; print(".".join(map(str, sys.version_info[:2])))'],
+            cwd=runtime_base,
+        ).decode().strip()
+        if tuple(map(int, version.split('.'))) != PYTHON_RUNTIME:
+            raise RuntimeError(f'Toolkit Python must be {PYTHON_RUNTIME[0]}.{PYTHON_RUNTIME[1]}, found {version}.')
+        copy_tree(
+            runtime_base / 'toolkit', destination / 'toolkit',
+            LEGACY_TOOLKIT_EXCLUDES + PYTHON_INSTALL_EXCLUDES,
+        )
     else:
         copy_tree(ROOT / 'runtime/upstream/toolkit', destination / 'toolkit', ('Git', *LEGACY_TOOLKIT_EXCLUDES))
         git_runtime = Path(shutil.which('git')).resolve().parents[1]

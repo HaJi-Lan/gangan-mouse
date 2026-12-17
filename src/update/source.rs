@@ -1,5 +1,4 @@
 pub(super) const GITHUB_REPOSITORY: &str = "https://github.com/HaJi-Lan/gangan-mouse.git";
-pub(super) const GITEE_REPOSITORY: &str = "https://gitee.com/hajilan/gangan-mouse.git";
 
 #[derive(Clone, Copy)]
 pub enum Branch {

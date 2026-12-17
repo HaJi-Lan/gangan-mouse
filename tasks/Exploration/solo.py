@@ -8,7 +8,7 @@ from module.logger import logger
 from module.base.timer import Timer
 
 from tasks.Component.GeneralInvite.config_invite import InviteConfig, InviteNumber, FindMode
-from tasks.Exploration.base import BaseExploration, UpType, Scene
+from tasks.Exploration.base import BaseExploration, Scene
 from tasks.Exploration.config import ChooseRarity, AutoRotate, UserStatus
 
 
@@ -18,7 +18,6 @@ class SoloExploration(BaseExploration):
     INVITE_TIMEOUT = 20
     FRIEND_LEAVE_TIMEOUT = 3
     SEARCH_SWIPE_INTERVAL = 1.5
-    MAX_SWIPE_COUNT = 2
     explore_init = False
     swipe_cnt: int = 0
     search_fail_timer: Timer = None
@@ -75,15 +74,6 @@ class SoloExploration(BaseExploration):
             self.search_fail_timer.start()
             return
         if not self.search_fail_timer.reached():
-            return
-
-        # 若选择特定 UP（如经验怪），达到最大滑屏次数（默认2次，覆盖前3屏高密度区）超时仍无目标直接早退重开；
-        # 若选择“全部”，则不限次数滑动直到最右边界，以保证清完全图小怪并击杀 BOSS。
-        is_specific_up = self._config.exploration_config.up_type != UpType.ALL
-        if is_specific_up and self.swipe_cnt >= self.MAX_SWIPE_COUNT:
-            logger.info(f"Max search swipe count ({self.MAX_SWIPE_COUNT}) reached for specific UP target. Quitting exploration early.")
-            self._reset_search_state(reset_swipe_cnt=True)
-            self.quit_explore()
             return
 
         before_image = self.device.image

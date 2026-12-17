@@ -27,7 +27,6 @@ enum Action {
     Match { rule: &'static str, threshold: f64 },
     AppearClick { rule: &'static str, interval: Option<f64> },
     Click { rule: &'static str, interval: f64 },
-    ClickChecked { rule: &'static str, interval: f64 },
     UiClick { rule: &'static str, stop: &'static str, interval: Option<f64> },
     UiClicks { rule: &'static str, stop: &'static str, interval: f64 },
     UiClickChecked { rule: &'static str, stop: &'static str },

@@ -2,8 +2,8 @@
   {
     "itemName": "lock",
     "imageName": "as_lock.png",
-    "roiFront": "825,657,28,25",
-    "roiBack": "739,432,440,266",
+    "roiFront": "795,656,28,25",
+    "roiBack": "739,541,363,174",
     "method": "Multi-scale template matching",
     "threshold": 0.5,
     "description": "上锁图标"
@@ -11,37 +11,73 @@
   {
     "itemName": "unlock",
     "imageName": "as_unlock.png",
-    "roiFront": "884,648,28,25",
-    "roiBack": "733,426,444,276",
+    "roiFront": "795,656,28,25",
+    "roiBack": "739,541,363,174",
     "method": "Template matching",
     "threshold": 0.5,
     "description": "还未上锁图片"
   },
   {
-    "itemName": "climb_mode_pass",
-    "imageName": "as_climb_mode_pass.png",
-    "roiFront": "1142,547,21,21",
-    "roiBack": "1129,516,45,74",
+    "itemName": "boss_climb_entry",
+    "imageName": "as_boss_climb_entry.png",
+    "roiFront": "964,212,84,187",
+    "roiBack": "940,202,132,207",
     "method": "Template matching",
     "threshold": 0.8,
-    "description": "活动爬塔标志"
+    "description": "当期活动页偿还之夜首领挑战入口"
   },
   {
-    "itemName": "climb_mode_ap",
-    "imageName": "as_climb_mode_ap.png",
-    "roiFront": "1093,544,20,20",
-    "roiBack": "1055,495,100,100",
+    "itemName": "boss_climb_challenge",
+    "imageName": "as_boss_climb_challenge.png",
+    "roiFront": "1102,553,117,91",
+    "roiBack": "1088,535,151,121",
     "method": "Template matching",
     "threshold": 0.8,
-    "description": "体力爬塔标志"
+    "description": "偿还之夜 Boss 挑战按钮"
   },
   {
-    "itemName": "climb_mode_switch",
-    "imageName": "as_climb_mode_switch.png",
-    "roiFront": "1236,543,25,26",
-    "roiBack": "1174,511,104,82",
+    "itemName": "boss_climb_title",
+    "imageName": "as_boss_climb_title.png",
+    "roiFront": "153,12,99,43",
+    "roiBack": "139,5,125,56",
     "method": "Template matching",
     "threshold": 0.8,
-    "description": "切换按键"
+    "description": "偿还之夜 Boss 页面标题"
+  },
+  {
+    "itemName": "score_ticket",
+    "imageName": "as_score_ticket.png",
+    "roiFront": "1086,7,40,51",
+    "roiBack": "1078,7,168,51",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "本轮积分门票灰色卷轴标志"
+  },
+  {
+    "itemName": "stamina_ticket",
+    "imageName": "as_stamina_ticket.png",
+    "roiFront": "702,13,41,40",
+    "roiBack": "690,7,175,51",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "本轮体力门票蓝色卷轴标志"
+  },
+  {
+    "itemName": "pass_map",
+    "imageName": "as_pass_map.png",
+    "roiFront": "35,117,234,30",
+    "roiBack": "22,106,260,55",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "牌中幻境地图标题"
+  },
+  {
+    "itemName": "boss_climb_result",
+    "imageName": "as_boss_climb_result.png",
+    "roiFront": "218,105,782,190",
+    "roiBack": "200,85,820,230",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "Boss victory emblem, excluding damage total"
   }
 ]

@@ -8,6 +8,8 @@ import subprocess
 import time
 from functools import wraps
 
+from module.device import pkg_resources as _pkg_resources
+
 import uiautomator2 as u2
 from adbutils import AdbClient, AdbDevice, AdbTimeout, ForwardItem, ReverseItem
 from adbutils.errors import AdbError
@@ -489,7 +491,7 @@ class Connection(ConnectionAttr):
         Args:
             local (str): Such as 'tcp:2437'
         """
-        with self.adb_client._connect() as c:
+        with self.adb_client.make_connection() as c:
             list_cmd = f"host-serial:{self.serial}:killforward:{local}"
             c.send_command(list_cmd)
             c.check_okay()
@@ -501,7 +503,7 @@ class Connection(ConnectionAttr):
         Args:
             local (str): Such as 'tcp:2437'
         """
-        with self.adb_client._connect() as c:
+        with self.adb_client.make_connection() as c:
             c.send_command(f"host:transport:{self.serial}")
             c.check_okay()
             list_cmd = f"reverse:killforward:{local}"
@@ -731,7 +733,7 @@ class Connection(ConnectionAttr):
         """
         devices = []
         try:
-            with self.adb_client._connect() as c:
+            with self.adb_client.make_connection() as c:
                 c.send_command("host:devices")
                 c.check_okay()
                 output = c.read_string_block()

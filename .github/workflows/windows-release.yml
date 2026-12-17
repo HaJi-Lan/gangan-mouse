@@ -4,9 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: New version tag such as V1.2
+        description: New version tag such as V1.13 or V1.13-Pre.1
         required: true
         type: string
+      prerelease:
+        description: Publish a GitHub Pre-release from dev
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -17,13 +22,13 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/dev' && inputs.prerelease)
     runs-on: windows-latest
     timeout-minutes: 40
     env:
       GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_PRERELEASE: ${{ inputs.prerelease }}
       RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-gnu
       PYTHONUTF8: '1'
     steps:
@@ -31,26 +36,26 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Download and verify the runtime base
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Prepare the locked Python runtime
         shell: pwsh
         run: |
-          if ($env:RELEASE_TAG -cnotmatch '^V[0-9]+(\.[0-9]+){1,2}$') { throw 'Use a version tag such as V1.2.' }
+          if ($env:RELEASE_TAG -cnotmatch '^V[0-9]+(\.[0-9]+){1,2}(-Pre\.[0-9]+)?$') { throw 'Use a version tag such as V1.13 or V1.13-Pre.1.' }
+          if ($env:RELEASE_PRERELEASE -eq 'true' -and $env:GITHUB_REF -ne 'refs/heads/dev') { throw 'Pre-releases must be published from dev.' }
+          if ($env:RELEASE_PRERELEASE -ne 'true' -and $env:GITHUB_REF -ne 'refs/heads/main') { throw 'Stable releases must be published from main.' }
           git show-ref --verify --quiet "refs/tags/$env:RELEASE_TAG"
           if ($LASTEXITCODE -eq 0) { throw 'The version tag already exists.' }
-          $release = gh api "repos/$env:GH_REPO/releases/latest" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the previous stable release.' }
-          $assets = @($release.assets | Where-Object { $_.name -cmatch '^GanganMouse-.+-Windows-x64\.zip$' })
-          if ($assets.Count -ne 1 -or $assets[0].digest -cnotmatch '^sha256:[0-9a-f]{64}$') { throw 'Previous release lacks a verifiable runtime base.' }
-          $asset = $assets[0]
-          $base = Join-Path $env:RUNNER_TEMP 'windows-runtime'
-          New-Item -ItemType Directory -Path $base | Out-Null
-          gh release download $release.tag_name --pattern $asset.name --dir $base
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot download the runtime base.' }
-          $zip = Join-Path $base $asset.name
-          $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ("sha256:$digest" -cne $asset.digest) { throw 'Runtime base checksum mismatch.' }
-          Expand-Archive -LiteralPath $zip -DestinationPath $base
-          "RUNTIME_BASE=$(Join-Path $base 'GanganMouse')" >> $env:GITHUB_ENV
+          $base = Join-Path $env:RUNNER_TEMP 'windows-runtime/GanganMouse'
+          $gitZip = Join-Path $env:RUNNER_TEMP 'MinGit-2.56.1.2-64-bit.zip'
+          $gitRoot = Join-Path $env:RUNNER_TEMP 'mingit'
+          Invoke-WebRequest -Uri 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip' -OutFile $gitZip
+          if ((Get-FileHash -LiteralPath $gitZip).Hash -ne 'e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28') { throw 'MinGit checksum mismatch.' }
+          Expand-Archive -LiteralPath $gitZip -DestinationPath $gitRoot
+          python scripts/prepare_runtime.py $base --git-root $gitRoot
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare the Python runtime.' }
+          "RUNTIME_BASE=$base" >> $env:GITHUB_ENV
       - name: Build and test Windows program
         shell: pwsh
         run: |
@@ -60,7 +65,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot locate compiler.' }
           $env:PATH = "$sysroot/lib/rustlib/x86_64-pc-windows-gnu/bin;$env:PATH"
           $env:RUSTFLAGS = '-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -LocalBuild
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -LocalBuild
           if ($LASTEXITCODE -ne 0) { throw 'Desktop compilation failed.' }
           cargo test --release --locked
           if ($LASTEXITCODE -ne 0) { throw 'Desktop regression tests failed.' }
@@ -73,14 +78,18 @@ jobs:
           $zip = Join-Path $env:RUNNER_TEMP "GanganMouse-$env:RELEASE_TAG-Windows-x64.zip"
           python scripts/package_release.py stage --stage $stage --runtime-base $env:RUNTIME_BASE
           if ($LASTEXITCODE -ne 0) { throw 'Release staging failed.' }
+          & (Join-Path $stage 'toolkit/Git/cmd/git.exe') -C $stage status --porcelain
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled Git could not open the staged repository.' }
           python scripts/package_release.py zip --stage $stage --output $zip
           if ($LASTEXITCODE -ne 0) { throw 'ZIP verification failed.' }
           $env:OAS_DESKTOP_ROOT = $stage
           $check = Start-Process -FilePath (Join-Path $stage 'GanganMouse.exe') -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw 'Packaged program runtime check failed.' }
           "BASE_ZIP=$zip" >> $env:GITHUB_ENV
-      - name: Publish the stable release
+      - name: Publish the Windows release
         shell: pwsh
         run: |
-          gh release create $env:RELEASE_TAG $env:BASE_ZIP "$env:BASE_ZIP.sha256" --target $env:GITHUB_SHA --title "肝肝鼠 $env:RELEASE_TAG" --generate-notes --latest
+          $releaseArgs = @($env:RELEASE_TAG, $env:BASE_ZIP, "$env:BASE_ZIP.sha256", '--target', $env:GITHUB_SHA, '--title', "肝肝鼠 $env:RELEASE_TAG", '--generate-notes')
+          if ($env:RELEASE_PRERELEASE -eq 'true') { $releaseArgs += '--prerelease' } else { $releaseArgs += '--latest' }
+          gh release create @releaseArgs
           if ($LASTEXITCODE -ne 0) { throw 'Cannot publish the Windows base release.' }

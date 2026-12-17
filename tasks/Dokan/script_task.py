@@ -13,7 +13,6 @@ import cv2
 import numpy as np
 from cached_property import cached_property
 from future.backports.datetime import datetime
-from sympy.plotting.intervalmath import interval
 
 from module.atom.click import RuleClick
 from module.atom.gif import RuleGif

@@ -38,7 +38,6 @@ def main():
 
     sys.path.insert(0, str(Path.cwd()))
     from scrolls_cycle import install_config_models
-    from native_ocr import uses_native_ocr
     from native_backend import install_native_backend
 
     install_config_models()
@@ -81,7 +80,7 @@ def main():
         server.should_exit = True
 
     threading.Thread(target=watch_desktop, daemon=True).start()
-    if State.deploy_config.UseOcrServer and State.deploy_config.StartOcrServer and not uses_native_ocr(State.deploy_config):
+    if State.deploy_config.UseOcrServer and State.deploy_config.StartOcrServer:
         from module.ocr.rpc import ensure_ocr_server_started
 
         ensure_ocr_server_started()

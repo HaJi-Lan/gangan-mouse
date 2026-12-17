@@ -3,9 +3,8 @@
 # github https://github.com/runhey
 from pydantic import BaseModel, Field, model_validator
 
-from tasks.Component.GeneralBattle.config_general_battle import GreenMarkType
 from tasks.Component.config_scheduler import Scheduler
-from tasks.Component.config_base import ConfigBase, TimeDelta
+from tasks.Component.config_base import ConfigBase
 from tasks.Component.BaseActivity.config_activity import GeneralClimb
 
 
@@ -46,16 +45,6 @@ class SwitchSoulConfig(BaseModel):
     enable_switch_ap_by_name: bool = Field(default=False, description='enable_switch_ap_by_name_help')
     ap_group_team_name: str = Field(default='', description='ap_group_team_name_help')
 
-    enable_switch_boss: bool = Field(default=False, description='enable_switch_boss_help')
-    boss_group_team: str = Field(default='-1,-1', description='boss_group_team_help')
-    enable_switch_boss_by_name: bool = Field(default=False, description='enable_switch_boss_by_name_help')
-    boss_group_team_name: str = Field(default='', description='boss_group_team_name_help')
-
-    enable_switch_ap100: bool = Field(default=False, description='enable_switch_ap100_help')
-    ap100_group_team: str = Field(default='-1,-1', description='ap100_group_team_help')
-    enable_switch_ap100_by_name: bool = Field(default=False, description='enable_switch_ap100_by_name_help')
-    ap100_group_team_name: str = Field(default='', description='ap100_group_team_name_help')
-
     # @model_validator(mode='after')
     def validate_switch_soul(self):
         label_set = self.get_label_set()
@@ -74,42 +63,31 @@ class SwitchSoulConfig(BaseModel):
                      field.startswith("enable_switch_") and not field.endswith("by_name")}
 
 
-class GeneralBattleConfig(BaseModel):
-    enable_pass_preset: bool = Field(default=False, description='enable_pass_preset_help')
-    enable_pass_green: bool = Field(default=False, description='enable_pass_green_help')
-    pass_green_mark: GreenMarkType = Field(default=GreenMarkType.GREEN_LEFT1, description='pass_green_mark_help')
-    enable_pass_anti_detect: bool = Field(default=True, description='enable_pass_anti_detect_help')
-
-    enable_ap_preset: bool = Field(default=False, description='enable_ap_preset_help')
-    enable_ap_green: bool = Field(default=False, description='enable_ap_green_help')
-    ap_green_mark: GreenMarkType = Field(default=GreenMarkType.GREEN_LEFT1, description='ap_green_mark_help')
-    enable_ap_anti_detect: bool = Field(default=True, description='enable_ap_anti_detect_help')
-
-    enable_boss_preset: bool = Field(default=False, description='enable_boss_preset_help')
-    enable_boss_green: bool = Field(default=False, description='enable_boss_green_help')
-    boss_green_mark: GreenMarkType = Field(default=GreenMarkType.GREEN_LEFT1, description='boss_green_mark_help')
-    enable_boss_anti_detect: bool = Field(default=True, description='enable_boss_anti_detect_help')
-
-    enable_ap100_preset: bool = Field(default=False, description='enable_ap100_preset_help')
-    enable_ap100_green: bool = Field(default=False, description='enable_ap100_green_help')
-    ap100_green_mark: GreenMarkType = Field(default=GreenMarkType.GREEN_LEFT1, description='ap100_green_mark_help')
-    enable_ap100_anti_detect: bool = Field(default=True, description='enable_ap100_anti_detect_help')
-
-
 class ActivityShikigami(ConfigBase):
     scheduler: Scheduler = Field(default_factory=Scheduler)
     general_climb: GeneralClimb = Field(default_factory=GeneralClimb)
     switch_soul_config: SwitchSoulConfig = Field(default_factory=SwitchSoulConfig)
-    general_battle: GeneralBattleConfig = Field(default_factory=GeneralBattleConfig)
 
-    # @model_validator(mode='after')
-    def validate_switch_preset(self):
-        label_set = self.switch_soul_config.get_label_set()
-        for label in label_set:
-            enable_preset = getattr(self.general_battle, f"enable_{label}_preset", False)
-            group_team = getattr(self.switch_soul_config, f"{label}_group_team", None)
-            try:
-                check_soul_by_number(enable_preset, group_team, label=label.upper())
-            except ValueError:
-                raise ValueError(f'The switch preset is enabled, but the switch soul is configured incorrectly')
-        return self
+    @model_validator(mode='before')
+    @classmethod
+    def migrate_anti_detect(cls, data):
+        """Migrate the old per-mode anti-detect switches to one climb switch."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        climb = dict(data.get('general_climb') or {})
+        old_battle = data.get('general_battle') or {}
+        if not isinstance(old_battle, dict):
+            old_battle = {}
+        if 'enable_anti_detect' not in climb:
+            old_switches = (
+                'enable_pass_anti_detect',
+                'enable_ap_anti_detect',
+                'enable_boss_anti_detect',
+                'enable_ap100_anti_detect',
+            )
+            if any(old_battle.get(name, False) for name in old_switches):
+                climb['enable_anti_detect'] = True
+        data['general_climb'] = climb
+        data.pop('general_battle', None)
+        return data

@@ -287,6 +287,11 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
             if scene == Scene.ENTRANCE and attempts < 2:
                 if self.appear_then_click(self.I_E_EXPLORATION_CLICK, interval=3):
                     attempts += 1
+                    # The first minitouch click may initialize its ADB channel
+                    # synchronously. Start the chapter-loading timeout after
+                    # the click returns so setup latency is not mistaken for a
+                    # failed chapter transition.
+                    timer.reset()
 
     # 候补：
     def enter_settings_and_do_operations(self):
@@ -381,7 +386,18 @@ class BaseExploration(GameUi, GeneralBattle, GeneralRoom, GeneralInvite, Replace
                     find_flag = self.I_UP_EXP
             
             # 尝试寻找 UP 图标
-            if self.appear(find_flag):
+            if up_type == UpType.DARUMAA:
+                found_up = find_flag.sift_match(
+                    self.device.image,
+                    min_good_matches=6,
+                    max_scene_features=500,
+                    ratio_threshold=0.68,
+                    flann_checks=32,
+                )
+            else:
+                found_up = self.appear(find_flag)
+
+            if found_up:
                 # 获取 UP 图标的坐标和中心点
                 x, y, w, h = find_flag.roi_front
                 x_center, y_center = find_flag.front_center()

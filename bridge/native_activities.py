@@ -1,5 +1,6 @@
 """Game operations for the Rust activity workflows."""
-from datetime import datetime
+
+from time import monotonic, sleep
 
 from module.logger import logger
 from native_tasks import NativeTask
@@ -19,16 +20,19 @@ class ActivityTask(NativeTask):
         if command == 'ActivityShikigami':
             climb = self.conf.general_climb
             self.run_idx = 0
-            remaining_seconds = None
-            if climb.limit_time_enable:
-                elapsed = (datetime.now() - self.start_time).total_seconds()
-                remaining_seconds = climb.limit_time_v.total_seconds() - elapsed
+            modes = []
+            for index, mode in enumerate(climb.run_sequence_v):
+                configured_limit = getattr(climb, f'{mode}_limit', None)
+                if configured_limit is None:
+                    continue
+                modes.append(dict(
+                    index=index,
+                    mode=mode,
+                    limit=max(0, configured_limit),
+                ))
             return dict(
-                modes=[dict(mode=mode, limit=max(0, getattr(climb, f'{mode}_limit', 0) or 0)
-                            if climb.limit_count_enable else None,
-                            preset=getattr(self.conf.general_battle, f'enable_{mode}_preset', False))
-                       for mode in climb.run_sequence_v],
-                remaining_seconds=remaining_seconds,
+                modes=modes,
+                remaining_seconds=None,
                 random_sleep=climb.random_sleep,
             )
         if command == 'MetaDemon':
@@ -43,13 +47,6 @@ class ActivityTask(NativeTask):
             return self.config.model.frog_boss.frog_boss_config.strategy_frog == self._native_module.Strategy.Oas
         raise ValueError(f'Unknown activity settings: {command}')
 
-    def _native_rule(self, name):
-        if name == 'native_pass_center':
-            from module.atom.click import RuleClick
-            area = (630, 360, 10, 10)
-            return RuleClick(roi_front=area, roi_back=area, name='random_all')
-        return super()._native_rule(name)
-
     def _native_action(self, action):
         if action['op'] != 'activity':
             return super()._native_action(action)
@@ -57,18 +54,89 @@ class ActivityTask(NativeTask):
         op = step['op']
         module = self._native_module
         if op == 'climb_page':
-            self.goto_page(module.game.page_climb_act)
+            mode = step['mode']
+            challenge_page = {
+                'ap': module.game.page_climb_ap_challenge,
+                'pass': module.game.page_climb_pass_challenge,
+                'boss': module.game.page_climb_boss_challenge,
+            }[mode]
+            ticket_marker = self.I_STAMINA_TICKET if mode == 'ap' else self.I_SCORE_TICKET
+            self.screenshot()
+            challenge_visible = (self.appear(self.I_BOSS_CLIMB_TITLE) if mode == 'boss'
+                                 else self.climb_challenge_visible())
+            ticket_marker_visible = self.appear(ticket_marker)
+            stamina_count = 0
+            if mode == 'boss':
+                if challenge_visible:
+                    self.navigator.current_page = challenge_page
+                    logger.info('Already on the boss climb challenge page, skip entrance navigation')
+                else:
+                    self.goto_page(module.game.page_climb_act, accepted_pages=(challenge_page,))
+            else:
+                if mode == 'ap' and challenge_visible and not ticket_marker_visible:
+                    stamina_count = self.O_REMAIN_STAMINA_TICKET.ocr_digit(self.device.image)
+                if challenge_visible and (ticket_marker_visible or stamina_count > 0):
+                    self.navigator.current_page = challenge_page
+                    if ticket_marker_visible:
+                        logger.info(f'Already on the {mode} climb challenge page, skip entrance navigation')
+                    else:
+                        logger.info('Stamina ticket icon missed, confirmed current challenge page by ticket-count OCR')
+                else:
+                    self.goto_page(module.game.page_climb_act, accepted_pages=(challenge_page,))
         elif op == 'begin_climb':
             self.run_idx = step['index']
             self._native_climb_active = True
         elif op == 'end_climb':
             self._native_climb_active = False
             self.switch_next()
-        elif op == 'climb_records':
-            self.switch_soul(self.I_BATTLE_MAIN_TO_RECORDS, self.I_CHECK_BATTLE_MAIN)
+        elif op == 'climb_enter':
+            deadline = monotonic() + 60
+            while monotonic() < deadline:
+                self.screenshot()
+                if self.climb_type == 'boss':
+                    if self.appear(self.I_BOSS_CLIMB_TITLE):
+                        logger.info('Boss climb challenge page detected')
+                        return True
+                    if self.appear_then_click(self.I_BOSS_CLIMB_ENTRY, interval=1.0):
+                        continue
+                    sleep(0.2)
+                    continue
+                if self.appear(self.I_STAMINA_TICKET) and (
+                        self.appear(self.I_LOCK) or self.appear(self.I_UNLOCK)):
+                    logger.info('Stamina climb page markers detected, skip repeated challenge OCR')
+                    return True
+                if self.climb_challenge_visible():
+                    logger.info('Stamina climb challenge page detected')
+                    return True
+                self.appear_then_click(self.I_TO_BATTLE_MAIN, interval=1.0)
+                sleep(0.2)
+            return False
+        elif op == 'climb_challenge':
+            if self.climb_type == 'boss':
+                return self.appear(self.I_BOSS_CLIMB_CHALLENGE)
+            return self.climb_challenge_visible()
+        elif op == 'climb_pass_available':
+            if not self.appear(self.I_SCORE_TICKET):
+                return False
+            return self.O_REMAIN_SCORE_TICKET.ocr_digit(self.device.image) > 0
+        elif op == 'climb_pass_advance':
+            if self.appear(self.I_PASS_MAP):
+                self.click(self.C_PASS_MAP_NODE, interval=1.0)
         elif op == 'reward':
+            if self.climb_type == 'boss' and self.appear(self.I_BOSS_CLIMB_RESULT):
+                logger.info('Boss climb victory result detected, continue without reading damage')
+                self.click(self.C_RANDOM_ALL, interval=0.8)
+                return True
             return bool(self.ui_reward_appear_click())
         elif op == 'climb_tickets':
+            if self.climb_type == 'boss':
+                completed, remaining, total = self.O_BOSS_DAILY_PROGRESS.ocr_digit_counter(self.device.image)
+                if total == 200 and remaining == 0:
+                    logger.info('Boss climb daily challenge limit reached (200/200)')
+                    return False
+                stamina = self.O_REMAIN_BOSS_STAMINA.ocr_digit(self.device.image)
+                logger.info(f'Remaining account stamina for boss climb: {stamina}')
+                return stamina >= 12
             return bool(self.check_tickets_enough())
         elif op == 'climb_pause':
             module.random_sleep(probability=0.2)
